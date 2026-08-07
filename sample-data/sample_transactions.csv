@@ -1,0 +1,19 @@
+Date,Description,Amount
+2025-01-02,Client Payment - Acme Corp,5000.00
+2025-01-03,AWS Subscription,-89.99
+2025-01-05,Office Rent,-2500.00
+2025-01-10,Client Payment - Beta Inc,3200.00
+2025-01-15,Google Workspace,-72.00
+2025-01-18,Payroll,-8500.00
+2025-01-20,Client Payment - Gamma LLC,4100.00
+2025-02-03,AWS Subscription,-89.99
+2025-02-05,Office Rent,-2500.00
+2025-02-10,Client Payment - Acme Corp,5000.00
+2025-02-15,Google Workspace,-72.00
+2025-02-18,Payroll,-8500.00
+2025-02-22,Unusual Large Purchase,-15000.00
+2025-03-03,AWS Subscription,-89.99
+2025-03-05,Office Rent,-2500.00
+2025-03-10,Client Payment - Beta Inc,3200.00
+2025-03-15,Google Workspace,-72.00
+2025-03-18,Payroll,-8500.00
