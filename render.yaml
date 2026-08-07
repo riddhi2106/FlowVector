@@ -1,0 +1,42 @@
+# Render.com — free API backend (pairs with Vercel frontend)
+# https://dashboard.render.com → New → Blueprint → connect GitHub repo
+
+services:
+  - type: web
+    name: flowvector-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile.api
+    dockerContext: .
+    plan: free
+    region: oregon
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: PORT
+        value: "8080"
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_STORAGE_BUCKET
+        value: raw-payloads
+      - key: GOOGLE_API_KEY
+        sync: false
+      - key: GEMMA_MODEL
+        value: gemma-3-12b-it
+      - key: LLM_PROVIDER
+        value: auto
+      - key: PLAID_CLIENT_ID
+        sync: false
+      - key: PLAID_SECRET
+        sync: false
+      - key: PLAID_ENV
+        value: sandbox
+      - key: MCP_TENANT_ID
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
