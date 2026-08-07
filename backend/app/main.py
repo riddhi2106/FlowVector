@@ -2,14 +2,14 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from app.api.v1.routes import router
+from app.api.v1.extraction_routes import router
 from app.core.auth import auth_middleware
 from app.core.config import settings
 from app.core.supabase_health import check_supabase
 
 app = FastAPI(
     title="FlowVector API",
-    description="Automated cash-flow analysis and early-warning platform",
+    description="Document intelligence platform — extract structured data from PDFs and images",
     version="0.1.0",
 )
 

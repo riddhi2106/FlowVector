@@ -27,13 +27,13 @@ def main() -> int:
         print("\nNext steps:")
         print("1. Create a project at https://supabase.com")
         print("2. Copy Project URL + service_role key into .env")
-        print("3. Run migration SQL in supabase/migrations/ (SQL editor)")
+        print("3. Run migration SQL in supabase/migrations/ (including 004_projects.sql)")
         print("4. Create Storage bucket named: raw-payloads (private)")
         return 1
 
     if not result.get("connected"):
         print("\nFix checklist:")
-        print("- Run both files in supabase/migrations/ via Supabase SQL Editor")
+        print("- Run migration 003_documents_extraction.sql via Supabase SQL Editor")
         print("- Storage → New bucket → raw-payloads")
         if result.get("bucket_status") != "ok":
             print("- Ensure bucket name matches SUPABASE_STORAGE_BUCKET in .env")

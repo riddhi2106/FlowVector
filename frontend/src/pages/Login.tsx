@@ -46,7 +46,9 @@ export default function Login() {
   return (
     <div className="mx-auto max-w-md">
       <h1 className="text-2xl font-bold tracking-tight">Sign in to FlowVector</h1>
-      <p className="mt-2 text-sm text-slate-400">Your data is isolated to your account via Supabase Auth.</p>
+      <p className="mt-2 text-sm text-slate-400">
+        Extract structured data from your documents. Data is isolated per account.
+      </p>
 
       <form onSubmit={handleSubmit} className="mt-8 space-y-4">
         <div>

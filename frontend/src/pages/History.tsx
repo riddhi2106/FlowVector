@@ -1,30 +1,26 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
-  downloadAnalysisExport,
-  fetchAnalysisRuns,
-  type AnalysisRunSummary,
+  downloadExtractionExport,
+  fetchExtractions,
+  type ExtractionRunSummary,
 } from "../api/client";
+import { useProject } from "../context/ProjectContext";
 
-function formatCurrency(n: number | null | undefined) {
-  if (n == null) return "—";
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    maximumFractionDigits: 0,
-  }).format(n);
+function typeLabel(t: string | null) {
+  if (!t) return "—";
+  return t.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-function statusBadge(status: AnalysisRunSummary["status"]) {
+function statusBadge(status: ExtractionRunSummary["status"]) {
   const styles: Record<string, string> = {
     COMPLETED: "bg-emerald-950/50 text-emerald-300 border-emerald-900/50",
     FAILED: "bg-red-950/50 text-red-300 border-red-900/50",
   };
-  const defaultStyle = "bg-slate-800 text-slate-300 border-slate-700";
   return (
     <span
       className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-medium ${
-        styles[status] ?? defaultStyle
+        styles[status] ?? "bg-slate-800 text-slate-300 border-slate-700"
       }`}
     >
       {status.replace(/_/g, " ")}
@@ -33,22 +29,28 @@ function statusBadge(status: AnalysisRunSummary["status"]) {
 }
 
 export default function History() {
-  const [runs, setRuns] = useState<AnalysisRunSummary[]>([]);
+  const { activeProject, loading: projectLoading } = useProject();
+  const [runs, setRuns] = useState<ExtractionRunSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState<string | null>(null);
 
   useEffect(() => {
-    fetchAnalysisRuns()
+    if (!activeProject) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    fetchExtractions(activeProject.project_id)
       .then(setRuns)
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
-  }, []);
+  }, [activeProject?.project_id]);
 
   async function handleExport(runId: string, format: "csv" | "json") {
     setExporting(`${runId}-${format}`);
     try {
-      await downloadAnalysisExport(runId, format);
+      await downloadExtractionExport(runId, format);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Export failed");
     } finally {
@@ -56,17 +58,13 @@ export default function History() {
     }
   }
 
-  if (loading) {
-    return <p className="text-slate-400">Loading run history…</p>;
-  }
+  if (projectLoading || loading) return <p className="text-slate-400">Loading history…</p>;
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Analysis history</h1>
-        <p className="mt-1 text-sm text-slate-400">
-          Past runs for your account. View results or download an audit export.
-        </p>
+        <h1 className="text-2xl font-bold tracking-tight">Extraction history</h1>
+        <p className="mt-1 text-sm text-slate-400">All document extractions for your account.</p>
       </div>
 
       {error && (
@@ -77,15 +75,12 @@ export default function History() {
 
       {!runs.length ? (
         <div className="rounded-xl border border-slate-800 bg-slate-900 p-12 text-center">
-          <h2 className="text-lg font-semibold">No runs yet</h2>
-          <p className="mt-2 text-sm text-slate-400">
-            Upload a CSV or connect Plaid to create your first analysis run.
-          </p>
+          <h2 className="text-lg font-semibold">No extractions yet</h2>
           <Link
-            to="/upload"
+            to="/extract"
             className="mt-6 inline-block rounded-lg bg-brand-600 px-6 py-3 text-sm font-medium text-white hover:bg-brand-700"
           >
-            Upload data
+            Extract a document
           </Link>
         </div>
       ) : (
@@ -93,50 +88,40 @@ export default function History() {
           <table className="min-w-full divide-y divide-slate-800">
             <thead className="bg-slate-900/80">
               <tr>
-                <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-slate-400">
-                  Date
-                </th>
-                <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-slate-400">
-                  Source
-                </th>
-                <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-slate-400">
-                  Status
-                </th>
-                <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-slate-400">
-                  Cash
-                </th>
-                <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-slate-400">
-                  Runway
-                </th>
-                <th className="px-4 py-3 text-right text-xs font-medium uppercase tracking-wide text-slate-400">
-                  Actions
-                </th>
+                <th className="px-4 py-3 text-left text-xs font-medium uppercase text-slate-400">File</th>
+                <th className="px-4 py-3 text-left text-xs font-medium uppercase text-slate-400">Type</th>
+                <th className="px-4 py-3 text-left text-xs font-medium uppercase text-slate-400">Status</th>
+                <th className="px-4 py-3 text-left text-xs font-medium uppercase text-slate-400">Validated</th>
+                <th className="px-4 py-3 text-right text-xs font-medium uppercase text-slate-400">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800 bg-slate-950/50">
               {runs.map((run) => (
                 <tr key={run.run_id} className="hover:bg-slate-900/40">
                   <td className="px-4 py-3 text-sm text-slate-300">
-                    {new Date(run.completed_at ?? run.started_at).toLocaleString()}
+                    {run.filename ?? "Document"}
+                    <p className="text-xs text-slate-500">
+                      {new Date(run.completed_at ?? run.started_at).toLocaleString()}
+                    </p>
                   </td>
                   <td className="px-4 py-3 text-sm text-slate-400">
-                    {run.source ?? "—"}
-                    {run.transaction_count != null && (
-                      <span className="ml-1 text-slate-500">({run.transaction_count} txns)</span>
-                    )}
+                    {typeLabel(run.document_type ?? run.detected_type)}
                   </td>
                   <td className="px-4 py-3">{statusBadge(run.status)}</td>
-                  <td className="px-4 py-3 text-sm text-slate-300">
-                    {formatCurrency(run.cash_position)}
-                  </td>
-                  <td className="px-4 py-3 text-sm text-slate-300">
-                    {run.runway_days != null ? `${Math.round(run.runway_days)} days` : "—"}
+                  <td className="px-4 py-3 text-sm">
+                    {run.extraction_validated === true && (
+                      <span className="text-emerald-400">Yes</span>
+                    )}
+                    {run.extraction_validated === false && (
+                      <span className="text-amber-400">Review</span>
+                    )}
+                    {run.extraction_validated == null && <span className="text-slate-500">—</span>}
                   </td>
                   <td className="px-4 py-3 text-right">
-                    <div className="flex items-center justify-end gap-2">
+                    <div className="flex justify-end gap-2">
                       {run.status === "COMPLETED" && (
                         <Link
-                          to={`/?run_id=${run.run_id}`}
+                          to={`/extractions/${run.run_id}`}
                           className="rounded-lg px-3 py-1.5 text-xs font-medium text-brand-400 hover:bg-slate-800"
                         >
                           View
@@ -144,17 +129,9 @@ export default function History() {
                       )}
                       <button
                         type="button"
-                        disabled={exporting === `${run.run_id}-csv`}
-                        onClick={() => handleExport(run.run_id, "csv")}
-                        className="rounded-lg px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-50"
-                      >
-                        CSV
-                      </button>
-                      <button
-                        type="button"
                         disabled={exporting === `${run.run_id}-json`}
                         onClick={() => handleExport(run.run_id, "json")}
-                        className="rounded-lg px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+                        className="rounded-lg px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-50"
                       >
                         JSON
                       </button>

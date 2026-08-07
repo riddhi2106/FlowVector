@@ -2,11 +2,9 @@ from app.core.config import settings
 from app.core.database import get_supabase_client
 
 REQUIRED_TABLES = (
-    "accounts",
-    "transactions",
-    "data_snapshots",
-    "analysis_runs",
-    "plaid_connections",
+    "projects",
+    "documents",
+    "extraction_runs",
 )
 
 

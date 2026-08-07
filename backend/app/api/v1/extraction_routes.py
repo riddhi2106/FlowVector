@@ -1,0 +1,148 @@
+from uuid import UUID
+
+from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import Response
+
+from app.models.extraction_schemas import (
+    CashFlowAnalysisResponse,
+    DocumentType,
+    DocumentUploadResponse,
+    ExtractionDashboardSummary,
+    ExtractionRunDetail,
+    ExtractionRunListResponse,
+    ExtractionRunResponse,
+)
+from app.models.project_schemas import ProjectCreate, ProjectListResponse, ProjectSummary
+from app.services.cash_flow_service import run_cash_flow_analysis
+from app.services.extraction_export import export_as_csv, export_as_json
+from app.services.extraction_pipeline import (
+    get_dashboard_summary,
+    get_run_detail,
+    list_run_history,
+    run_extraction_pipeline,
+    upload_document,
+)
+from app.services.project_service import create_user_project, list_user_projects
+
+router = APIRouter(prefix="/api/v1")
+
+ALLOWED_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff"}
+
+
+def _parse_project_id(project_id: str) -> UUID:
+    try:
+        return UUID(project_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid project_id") from exc
+
+
+@router.get("/projects", response_model=ProjectListResponse)
+async def get_projects() -> ProjectListResponse:
+    return list_user_projects()
+
+
+@router.post("/projects", response_model=ProjectSummary)
+async def create_project(body: ProjectCreate) -> ProjectSummary:
+    try:
+        return create_user_project(body)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/documents/upload", response_model=DocumentUploadResponse)
+async def upload_document_endpoint(
+    file: UploadFile = File(...),
+    project_id: str = Form(...),
+    document_type: str | None = Form(default=None),
+    flow_direction: str | None = Form(default=None),
+) -> DocumentUploadResponse:
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="Filename is required.")
+    ext = "." + file.filename.rsplit(".", 1)[-1].lower() if "." in file.filename else ""
+    if ext not in ALLOWED_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail="Supported formats: PDF, PNG, JPG, WEBP, TIFF.",
+        )
+
+    hint = None
+    if document_type:
+        try:
+            hint = DocumentType(document_type)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid document_type: {document_type}") from exc
+
+    if flow_direction and flow_direction not in ("payable", "receivable"):
+        raise HTTPException(status_code=400, detail="flow_direction must be payable or receivable")
+
+    try:
+        return await upload_document(
+            file,
+            _parse_project_id(project_id),
+            hint,
+            flow_direction=flow_direction,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/extractions/run", response_model=ExtractionRunResponse)
+async def rerun_extraction(
+    document_id: str = Form(...),
+    document_type: str | None = Form(default=None),
+) -> ExtractionRunResponse:
+    hint = DocumentType(document_type) if document_type else None
+    try:
+        return await run_extraction_pipeline(UUID(document_id), hint)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/extractions", response_model=ExtractionRunListResponse)
+async def list_extractions(
+    project_id: str = Query(...),
+    limit: int = Query(default=50, ge=1, le=200),
+) -> ExtractionRunListResponse:
+    return list_run_history(limit=limit, project_id=_parse_project_id(project_id))
+
+
+@router.get("/extractions/{run_id}", response_model=ExtractionRunDetail)
+async def get_extraction(run_id: str) -> ExtractionRunDetail:
+    detail = get_run_detail(UUID(run_id))
+    if not detail:
+        raise HTTPException(status_code=404, detail="Extraction run not found.")
+    return detail
+
+
+@router.get("/extractions/{run_id}/export")
+async def export_extraction(
+    run_id: str,
+    format: str = Query(default="json", pattern="^(json|csv)$"),
+) -> Response:
+    try:
+        if format == "csv":
+            content = export_as_csv(UUID(run_id))
+            media_type = "text/csv"
+            filename = f"flowvector-extraction-{run_id[:8]}.csv"
+        else:
+            content = export_as_json(UUID(run_id))
+            media_type = "application/json"
+            filename = f"flowvector-extraction-{run_id[:8]}.json"
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/dashboard/summary", response_model=ExtractionDashboardSummary)
+async def dashboard_summary(project_id: str = Query(...)) -> ExtractionDashboardSummary:
+    return get_dashboard_summary(project_id=_parse_project_id(project_id))
+
+
+@router.get("/cashflow/analysis", response_model=CashFlowAnalysisResponse)
+async def cashflow_analysis(project_id: str = Query(...)) -> CashFlowAnalysisResponse:
+    return await run_cash_flow_analysis(_parse_project_id(project_id))

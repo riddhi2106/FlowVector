@@ -14,51 +14,100 @@ async function authHeaders(): Promise<HeadersInit> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-export type AnalysisRunStatus =
+export type DocumentType =
+  | "invoice"
+  | "resume"
+  | "contract"
+  | "receipt"
+  | "bank_statement"
+  | "other";
+
+export type ExtractionRunStatus =
   | "CREATED"
-  | "VALIDATING_DATA"
-  | "RUNNING_ANALYSIS"
-  | "VALIDATING_RESULTS"
-  | "GENERATING_INSIGHTS"
+  | "EXTRACTING_TEXT"
+  | "CLASSIFYING"
+  | "EXTRACTING"
+  | "VALIDATING"
   | "COMPLETED"
   | "FAILED";
 
-export interface IngestResponse {
-  snapshot_id: string;
-  transaction_count: number;
-  date_range_start: string | null;
-  date_range_end: string | null;
-  quality_score: number;
-  duplicates_found: number;
+export interface DocumentUploadResponse {
+  document_id: string;
+  extraction_run_id: string | null;
+  filename: string;
+  mime_type: string;
+  page_count: number | null;
   message: string;
 }
 
-export interface AnalysisRunResponse {
+export interface ExtractionRunSummary {
   run_id: string;
-  status: AnalysisRunStatus;
-  message: string;
-}
-
-export interface AnalysisRunSummary {
-  run_id: string;
-  snapshot_id: string;
-  status: AnalysisRunStatus;
-  source: string | null;
-  transaction_count: number | null;
-  date_range_start: string | null;
-  date_range_end: string | null;
-  quality_score: number | null;
-  cash_position: number | null;
-  runway_days: number | null;
-  narrative_validated: boolean | null;
+  document_id: string;
+  filename: string | null;
+  status: ExtractionRunStatus;
+  document_type: DocumentType | null;
+  detected_type: DocumentType | null;
+  type_confidence: number | null;
+  extraction_validated: boolean | null;
   started_at: string;
   completed_at: string | null;
 }
 
-export interface DashboardSummary {
-  run_id: string | null;
-  status: AnalysisRunStatus | null;
-  metrics: Record<string, number | null> | null;
+export interface ExtractionRunDetail {
+  run_id: string;
+  document_id: string;
+  filename: string | null;
+  mime_type: string | null;
+  status: ExtractionRunStatus;
+  document_type: DocumentType | null;
+  detected_type: DocumentType | null;
+  type_confidence: number | null;
+  schema_version: string;
+  extracted_data: Record<string, unknown> | null;
+  field_confidence: Record<string, number> | null;
+  validation_errors: string[] | null;
+  extraction_validated: boolean | null;
+  error_message: string | null;
+  extracted_text_preview: string | null;
+  started_at: string;
+  completed_at: string | null;
+}
+
+export interface ProjectSummary {
+  project_id: string;
+  name: string;
+  currency: string;
+  description: string | null;
+  document_count: number;
+  extraction_count: number;
+  created_at: string;
+}
+
+export interface ExtractionDashboardSummary {
+  project_id: string | null;
+  total_documents: number;
+  total_extractions: number;
+  completed_count: number;
+  failed_count: number;
+  by_type: Record<string, number>;
+  recent_runs: ExtractionRunSummary[];
+}
+
+export interface CashFlowEvent {
+  event_date: string;
+  amount: number;
+  description: string;
+  category: string;
+  document_type: DocumentType;
+  source_run_id: string;
+  source_filename: string | null;
+}
+
+export interface CashFlowAnalysis {
+  project_id: string;
+  metrics: Record<string, number | string | null>;
+  inflows: CashFlowEvent[];
+  outflows: CashFlowEvent[];
   forecast: {
     horizons?: Record<
       string,
@@ -71,24 +120,52 @@ export interface DashboardSummary {
     >;
     daily_series?: { date: string; amount: number }[];
     baseline_date?: string;
-  } | null;
-  anomalies: { date: string; description: string; amount: number; reason: string }[] | null;
+  };
+  monthly_forecast: {
+    historical?: {
+      month: string;
+      net_cash_flow: number;
+      inflows: number;
+      outflows: number;
+    }[];
+    predictions?: {
+      month: string;
+      projected_net: number;
+      projected_balance: number;
+      confidence_low: number;
+      confidence_high: number;
+    }[];
+    method?: string;
+    message?: string;
+  };
+  data_quality: {
+    level: "insufficient" | "limited" | "moderate" | "good";
+    score: number;
+    transaction_count: number;
+    months_of_history: number;
+    has_bank_statement: boolean;
+    bank_balance_available: boolean;
+    runway_reliable: boolean;
+    forecast_reliable: boolean;
+    recommendations: string[];
+  };
+  insights: { type: string; title: string; message: string }[];
+  anomalies: { date: string; description: string; amount: number; reason: string }[];
   recurring_expenses: {
     merchant: string;
     avg_amount: number;
     frequency_days: number;
     occurrences: number;
-  }[] | null;
+  }[];
+  documents_processed: number;
+  events_collected: number;
+  by_document_type: Record<string, number>;
   narrative: string | null;
-  narrative_validated: boolean | null;
-  completed_at: string | null;
 }
 
 async function handleResponse<T>(res: Response): Promise<T> {
   if (res.status === 401) {
-    if (authEnabled) {
-      window.location.href = "/login";
-    }
+    if (authEnabled) window.location.href = "/login";
     throw new AuthRequiredError();
   }
   if (!res.ok) {
@@ -98,54 +175,72 @@ async function handleResponse<T>(res: Response): Promise<T> {
   return res.json();
 }
 
-export async function ingestCsv(
+export async function fetchProjects(): Promise<ProjectSummary[]> {
+  const res = await fetch("/api/v1/projects", { headers: await authHeaders() });
+  const body = await handleResponse<{ projects: ProjectSummary[] }>(res);
+  return body.projects;
+}
+
+export async function createProject(name: string): Promise<ProjectSummary> {
+  const res = await fetch("/api/v1/projects", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+    body: JSON.stringify({ name }),
+  });
+  return handleResponse<ProjectSummary>(res);
+}
+
+export async function uploadDocument(
   file: File,
-  accountName: string,
-  mapping?: { date: string; description: string; amount: string },
-): Promise<IngestResponse> {
+  projectId: string,
+  documentType?: DocumentType,
+  flowDirection?: "payable" | "receivable",
+): Promise<DocumentUploadResponse> {
   const form = new FormData();
   form.append("file", file);
-  form.append("account_name", accountName);
-  if (mapping) {
-    form.append("date_column", mapping.date);
-    form.append("description_column", mapping.description);
-    form.append("amount_column", mapping.amount);
-  }
-  const res = await fetch("/api/v1/ingest", {
+  form.append("project_id", projectId);
+  if (documentType) form.append("document_type", documentType);
+  if (flowDirection) form.append("flow_direction", flowDirection);
+  const res = await fetch("/api/v1/documents/upload", {
     method: "POST",
     headers: await authHeaders(),
     body: form,
   });
-  return handleResponse<IngestResponse>(res);
+  return handleResponse<DocumentUploadResponse>(res);
 }
 
-export async function runAnalysis(snapshotId: string): Promise<AnalysisRunResponse> {
-  const res = await fetch("/api/v1/analysis/run", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...(await authHeaders()) },
-    body: JSON.stringify({ snapshot_id: snapshotId }),
-  });
-  return handleResponse<AnalysisRunResponse>(res);
+export async function fetchExtractionDetail(runId: string): Promise<ExtractionRunDetail> {
+  const res = await fetch(`/api/v1/extractions/${runId}`, { headers: await authHeaders() });
+  return handleResponse<ExtractionRunDetail>(res);
 }
 
-export async function fetchDashboardSummary(runId?: string): Promise<DashboardSummary> {
-  const query = runId ? `?run_id=${encodeURIComponent(runId)}` : "";
-  const res = await fetch(`/api/v1/dashboard/summary${query}`, {
-    headers: await authHeaders(),
-  });
-  return handleResponse<DashboardSummary>(res);
-}
-
-export async function fetchAnalysisRuns(limit = 50): Promise<AnalysisRunSummary[]> {
-  const res = await fetch(`/api/v1/analysis/runs?limit=${limit}`, {
-    headers: await authHeaders(),
-  });
-  const body = await handleResponse<{ runs: AnalysisRunSummary[] }>(res);
+export async function fetchExtractions(projectId: string, limit = 50): Promise<ExtractionRunSummary[]> {
+  const res = await fetch(
+    `/api/v1/extractions?project_id=${encodeURIComponent(projectId)}&limit=${limit}`,
+    { headers: await authHeaders() },
+  );
+  const body = await handleResponse<{ runs: ExtractionRunSummary[] }>(res);
   return body.runs;
 }
 
-export async function downloadAnalysisExport(runId: string, format: "csv" | "json"): Promise<void> {
-  const res = await fetch(`/api/v1/analysis/${runId}/export?format=${format}`, {
+export async function fetchDashboardSummary(projectId: string): Promise<ExtractionDashboardSummary> {
+  const res = await fetch(
+    `/api/v1/dashboard/summary?project_id=${encodeURIComponent(projectId)}`,
+    { headers: await authHeaders() },
+  );
+  return handleResponse<ExtractionDashboardSummary>(res);
+}
+
+export async function fetchCashFlowAnalysis(projectId: string): Promise<CashFlowAnalysis> {
+  const res = await fetch(
+    `/api/v1/cashflow/analysis?project_id=${encodeURIComponent(projectId)}`,
+    { headers: await authHeaders() },
+  );
+  return handleResponse<CashFlowAnalysis>(res);
+}
+
+export async function downloadExtractionExport(runId: string, format: "csv" | "json"): Promise<void> {
+  const res = await fetch(`/api/v1/extractions/${runId}/export?format=${format}`, {
     headers: await authHeaders(),
   });
   if (res.status === 401) {
@@ -156,64 +251,14 @@ export async function downloadAnalysisExport(runId: string, format: "csv" | "jso
     const body = await res.json().catch(() => ({}));
     throw new Error(body.detail ?? `Export failed (${res.status})`);
   }
-
   const blob = await res.blob();
   const disposition = res.headers.get("Content-Disposition") ?? "";
   const match = disposition.match(/filename="([^"]+)"/);
-  const filename = match?.[1] ?? `flowvector-audit-${runId.slice(0, 8)}.${format}`;
-
+  const filename = match?.[1] ?? `flowvector-extraction-${runId.slice(0, 8)}.${format}`;
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
   anchor.download = filename;
   anchor.click();
   URL.revokeObjectURL(url);
-}
-
-export async function fetchPlaidLinkToken(): Promise<string> {
-  const res = await fetch("/api/v1/plaid/link-token", { headers: await authHeaders() });
-  const body = await handleResponse<{ link_token: string }>(res);
-  return body.link_token;
-}
-
-export async function exchangePlaidToken(
-  publicToken: string,
-  accountName: string,
-): Promise<void> {
-  const res = await fetch("/api/v1/plaid/exchange", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...(await authHeaders()) },
-    body: JSON.stringify({ public_token: publicToken, account_name: accountName }),
-  });
-  await handleResponse(res);
-}
-
-export async function syncPlaid(runAnalysis = true): Promise<{ snapshot_id: string }> {
-  const res = await fetch("/api/v1/plaid/sync", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...(await authHeaders()) },
-    body: JSON.stringify({ run_analysis: runAnalysis }),
-  });
-  const body = await handleResponse<{
-    ingest: IngestResponse;
-    analysis: AnalysisRunResponse | null;
-  }>(res);
-  if (body.analysis?.status === "FAILED") {
-    throw new Error(body.analysis.message);
-  }
-  return { snapshot_id: body.ingest.snapshot_id };
-}
-
-export async function plaidSandboxDemo(): Promise<void> {
-  const res = await fetch("/api/v1/plaid/sandbox/demo", {
-    method: "POST",
-    headers: await authHeaders(),
-  });
-  const body = await handleResponse<{
-    ingest: IngestResponse;
-    analysis: AnalysisRunResponse | null;
-  }>(res);
-  if (body.analysis?.status === "FAILED") {
-    throw new Error(body.analysis.message);
-  }
 }

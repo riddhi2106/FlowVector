@@ -1,0 +1,172 @@
+"""Aggregate extracted documents into cash-flow analysis."""
+
+from collections import Counter
+from uuid import UUID
+
+import httpx
+
+from app.core.auth import get_tenant_id
+from app.core.config import settings
+from app.engines.analysis import run_deterministic_analysis
+from app.engines.prediction_engine import run_prediction_analysis
+from app.models.extraction_schemas import CashFlowAnalysisResponse, CashFlowEvent, ExtractionRunStatus
+from app.services.cash_flow_normalizer import (
+    events_to_transactions,
+    extract_latest_closing_balance,
+    normalize_extraction_to_events,
+    select_events_for_analysis,
+)
+from app.services.extraction_store import list_extraction_runs
+from app.services.project_service import require_project
+
+
+async def _generate_narrative(
+    *,
+    documents_processed: int,
+    event_count: int,
+    metrics: dict,
+    data_quality: dict,
+    insights: list[dict],
+    monthly_forecast: dict,
+) -> str | None:
+    preds = monthly_forecast.get("predictions") or []
+    pred_summary = [
+        f"{p['month']}: net ${p['projected_net']:,.0f}, balance ${p['projected_balance']:,.0f}"
+        for p in preds[:3]
+    ]
+
+    prompt = f"""You are a financial analyst advising a small business owner.
+Summarize the cash-flow outlook in 3-5 bullet points. Be direct and actionable.
+Use ONLY the numbers provided — do not invent figures.
+
+Documents analyzed: {documents_processed}
+Cash events: {event_count}
+Data quality: {data_quality.get('level')} (score {data_quality.get('score')}/100)
+Cash position: ${metrics.get('cash_position', 0):,.0f} ({metrics.get('cash_position_source', 'unknown')})
+Monthly burn: ${metrics.get('burn_rate_monthly', 0):,.0f}
+Runway: {metrics.get('runway_months') or 'N/A'} months
+Avg monthly net: ${metrics.get('avg_monthly_net', 0):,.0f}
+
+Key insights:
+{chr(10).join(f"- {i['title']}: {i['message']}" for i in insights[:4])}
+
+3-month forecast:
+{chr(10).join(f"- {line}" for line in pred_summary) or "Not enough history yet"}
+
+Write a plain-language summary for the business owner:"""
+
+    try:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(
+                f"{settings.ollama_base_url}/api/generate",
+                json={"model": settings.ollama_model, "prompt": prompt, "stream": False},
+            )
+            response.raise_for_status()
+            return response.json().get("response", "").strip() or None
+    except (httpx.HTTPError, httpx.ConnectError):
+        return None
+
+
+async def run_cash_flow_analysis(project_id: UUID) -> CashFlowAnalysisResponse:
+    require_project(project_id)
+    tenant_id = get_tenant_id()
+    runs = list_extraction_runs(tenant_id, limit=200, project_id=project_id)
+
+    all_events: list[CashFlowEvent] = []
+    by_type: Counter[str] = Counter()
+    docs_processed = 0
+
+    for run in runs:
+        if run.status != ExtractionRunStatus.COMPLETED:
+            continue
+        docs_processed += 1
+        dtype = run.document_type or run.detected_type
+        if dtype:
+            by_type[dtype.value] += 1
+        all_events.extend(normalize_extraction_to_events(run))
+
+    analysis_events = select_events_for_analysis(runs, all_events)
+    inflows = [e for e in analysis_events if e.amount > 0]
+    outflows = [e for e in analysis_events if e.amount < 0]
+
+    inflows.sort(key=lambda e: e.event_date, reverse=True)
+    outflows.sort(key=lambda e: e.event_date, reverse=True)
+
+    transactions = events_to_transactions(analysis_events)
+    cash_anchor, has_bank = extract_latest_closing_balance(runs)
+    bank_balance_available = cash_anchor is not None
+
+    if transactions:
+        prediction = run_prediction_analysis(
+            transactions,
+            cash_anchor=cash_anchor,
+            has_bank_statement=has_bank,
+            bank_balance_available=bank_balance_available,
+        )
+        metrics = prediction["metrics"]
+        monthly_forecast = prediction["monthly_forecast"]
+        data_quality = prediction["data_quality"]
+        insights = prediction["insights"]
+        anomalies = prediction["anomalies"]
+        recurring = prediction["recurring_expenses"]
+
+        daily_result = run_deterministic_analysis(transactions)
+        forecast = daily_result["forecast"]
+    else:
+        metrics = {
+            "cash_position": 0,
+            "cash_position_source": "unknown",
+            "total_inflows": 0,
+            "total_outflows": 0,
+            "net_cash_flow": 0,
+            "burn_rate_daily": 0,
+            "burn_rate_monthly": 0,
+            "runway_days": None,
+            "runway_months": None,
+            "transaction_count": 0,
+            "avg_monthly_inflow": 0,
+            "avg_monthly_outflow": 0,
+            "avg_monthly_net": 0,
+        }
+        forecast = {"horizons": {}, "daily_series": []}
+        monthly_forecast = {"historical": [], "predictions": [], "method": "none"}
+        data_quality = {
+            "level": "insufficient",
+            "score": 0,
+            "transaction_count": 0,
+            "months_of_history": 0,
+            "has_bank_statement": False,
+            "bank_balance_available": False,
+            "runway_reliable": False,
+            "forecast_reliable": False,
+            "recommendations": ["Upload bank statements and invoices to begin analysis."],
+        }
+        insights = []
+        anomalies = []
+        recurring = []
+
+    narrative = await _generate_narrative(
+        documents_processed=docs_processed,
+        event_count=len(analysis_events),
+        metrics=metrics,
+        data_quality=data_quality,
+        insights=insights,
+        monthly_forecast=monthly_forecast,
+    )
+
+    return CashFlowAnalysisResponse(
+        project_id=project_id,
+        metrics=metrics,
+        inflows=inflows[:50],
+        outflows=outflows[:50],
+        forecast=forecast,
+        monthly_forecast=monthly_forecast,
+        data_quality=data_quality,
+        insights=insights,
+        anomalies=anomalies,
+        recurring_expenses=recurring,
+        documents_processed=docs_processed,
+        events_collected=len(analysis_events),
+        by_document_type=dict(by_type),
+        narrative=narrative,
+    )

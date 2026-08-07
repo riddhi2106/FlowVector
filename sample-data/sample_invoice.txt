@@ -1,0 +1,27 @@
+INVOICE
+
+Acme Supplies Inc.
+123 Business Park, Suite 400
+San Francisco, CA 94105
+
+Invoice #: INV-2024-0847
+Invoice Date: January 15, 2024
+Due Date: February 14, 2024
+
+Bill To:
+FlowVector Labs
+456 Startup Ave
+Austin, TX 78701
+
+Description                    Qty    Unit Price    Amount
+------------------------------------------------------------
+Cloud hosting - January          1      $299.00    $299.00
+API usage overage                1      $127.50    $127.50
+Support plan - Pro               1       $99.00     $99.00
+
+                              Subtotal:           $525.50
+                              Tax (8.25%):         $43.35
+                              Total Due:          $568.85
+
+Payment Terms: Net 30
+Remit to: payments@acmesupplies.com

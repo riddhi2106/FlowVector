@@ -8,10 +8,20 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import type { DashboardSummary } from "../api/client";
 
 interface ForecastChartProps {
-  forecast: NonNullable<DashboardSummary["forecast"]>;
+  forecast: {
+    horizons?: Record<
+      string,
+      {
+        projected_net: number;
+        projected_balance: number;
+        confidence_low: number;
+        confidence_high: number;
+      }
+    >;
+    daily_series?: { date: string; amount: number }[];
+  };
 }
 
 function formatCurrency(n: number) {
@@ -35,8 +45,8 @@ export default function ForecastChart({ forecast }: ForecastChartProps) {
     <div className="rounded-xl border border-slate-800 bg-slate-900 p-6">
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h2 className="text-lg font-semibold">Cash flow trend</h2>
-          <p className="text-sm text-slate-400">Daily net flow from ingested transactions</p>
+          <h2 className="text-lg font-semibold">Cash flow predictor</h2>
+          <p className="text-sm text-slate-400">Based on collected document data</p>
         </div>
         {h90 && (
           <div className="text-right text-sm">
@@ -50,16 +60,15 @@ export default function ForecastChart({ forecast }: ForecastChartProps) {
       </div>
 
       {chartData.length === 0 ? (
-        <p className="py-12 text-center text-slate-500">No forecast data available.</p>
+        <p className="py-12 text-center text-slate-500">
+          Upload bank statements, invoices, or receipts to build a forecast.
+        </p>
       ) : (
         <ResponsiveContainer width="100%" height={280}>
           <ComposedChart data={chartData}>
             <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
             <XAxis dataKey="date" tick={{ fill: "#94a3b8", fontSize: 12 }} />
-            <YAxis
-              tick={{ fill: "#94a3b8", fontSize: 12 }}
-              tickFormatter={(v) => `$${v}`}
-            />
+            <YAxis tick={{ fill: "#94a3b8", fontSize: 12 }} tickFormatter={(v) => `$${v}`} />
             <Tooltip
               contentStyle={{
                 background: "#0f172a",
@@ -68,19 +77,8 @@ export default function ForecastChart({ forecast }: ForecastChartProps) {
               }}
               formatter={(value: number) => [formatCurrency(value), "Net flow"]}
             />
-            <Area
-              type="monotone"
-              dataKey="amount"
-              fill="#14b8a633"
-              stroke="none"
-            />
-            <Line
-              type="monotone"
-              dataKey="amount"
-              stroke="#14b8a6"
-              strokeWidth={2}
-              dot={false}
-            />
+            <Area type="monotone" dataKey="amount" fill="#14b8a633" stroke="none" />
+            <Line type="monotone" dataKey="amount" stroke="#14b8a6" strokeWidth={2} dot={false} />
           </ComposedChart>
         </ResponsiveContainer>
       )}
