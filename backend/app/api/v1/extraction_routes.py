@@ -53,7 +53,12 @@ def _parse_project_id(project_id: str) -> UUID:
 
 @router.get("/projects", response_model=ProjectListResponse)
 async def get_projects() -> ProjectListResponse:
-    return list_user_projects()
+    try:
+        return list_user_projects()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to load projects: {exc}") from exc
 
 
 @router.post("/projects", response_model=ProjectSummary)

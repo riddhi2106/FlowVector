@@ -85,7 +85,12 @@ async def auth_middleware(request: Request, call_next):
     auth_header = request.headers.get("Authorization")
     if auth_header and auth_header.startswith("Bearer "):
         token = auth_header[7:]
-        tenant_id_ctx.set(resolve_tenant_from_token(token))
+        try:
+            tenant_id_ctx.set(resolve_tenant_from_token(token))
+        except HTTPException as exc:
+            from starlette.responses import JSONResponse
+
+            return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
     elif is_auth_configured():
         return await _unauthorized_response()
     elif settings.environment == "development":
