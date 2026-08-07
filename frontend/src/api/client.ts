@@ -196,10 +196,19 @@ export interface CashFlowAnalysis {
   narrative: string | null;
 }
 
+async function handleUnauthorized(): Promise<never> {
+  if (authEnabled && supabase) {
+    await supabase.auth.signOut();
+    if (window.location.pathname !== "/login") {
+      window.location.replace("/login");
+    }
+  }
+  throw new AuthRequiredError();
+}
+
 async function handleResponse<T>(res: Response): Promise<T> {
   if (res.status === 401) {
-    if (authEnabled) window.location.href = "/login";
-    throw new AuthRequiredError();
+    return handleUnauthorized();
   }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
@@ -349,8 +358,7 @@ export async function downloadExtractionExport(runId: string, format: "csv" | "j
     headers: await authHeaders(),
   });
   if (res.status === 401) {
-    if (authEnabled) window.location.href = "/login";
-    throw new AuthRequiredError();
+    return handleUnauthorized();
   }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));

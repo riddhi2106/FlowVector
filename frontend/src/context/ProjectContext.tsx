@@ -11,6 +11,7 @@ import {
   fetchProjects,
   type ProjectSummary,
 } from "../api/client";
+import { useAuth } from "./AuthContext";
 
 const STORAGE_KEY = "flowvector_active_project_id";
 
@@ -26,6 +27,7 @@ interface ProjectContextValue {
 const ProjectContext = createContext<ProjectContextValue | null>(null);
 
 export function ProjectProvider({ children }: { children: ReactNode }) {
+  const { user, loading: authLoading } = useAuth();
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [activeProjectId, setActiveProjectIdState] = useState<string | null>(
     () => localStorage.getItem(STORAGE_KEY),
@@ -46,10 +48,16 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    if (authLoading) return;
+    if (!user) {
+      setProjects([]);
+      setLoading(false);
+      return;
+    }
     refreshProjects()
       .catch(() => setProjects([]))
       .finally(() => setLoading(false));
-  }, [refreshProjects]);
+  }, [authLoading, user, refreshProjects]);
 
   function setActiveProjectId(id: string) {
     setActiveProjectIdState(id);
