@@ -141,18 +141,20 @@ def list_analysis_runs(tenant_id: UUID, limit: int = 50) -> list[LocalAnalysisRu
 def save_plaid_access_token(
     *,
     tenant_id: UUID,
+    project_id: UUID,
     access_token: str,
     item_id: str,
     account_name: str,
 ) -> None:
     links: dict = _store["plaid_links"]  # type: ignore[assignment]
-    links[str(tenant_id)] = {
+    links[f"{tenant_id}:{project_id}"] = {
         "access_token": access_token,
         "item_id": item_id,
         "account_name": account_name,
+        "project_id": str(project_id),
     }
 
 
-def get_plaid_access_token(tenant_id: UUID) -> dict | None:
+def get_plaid_access_token(tenant_id: UUID, project_id: UUID) -> dict | None:
     links: dict = _store["plaid_links"]  # type: ignore[assignment]
-    return links.get(str(tenant_id))
+    return links.get(f"{tenant_id}:{project_id}")

@@ -58,7 +58,15 @@ def resolve_tenant_from_token(token: str) -> UUID:
 
 
 async def auth_middleware(request: Request, call_next):
-    if request.url.path in PUBLIC_PATHS:
+    path = request.url.path
+    if path in PUBLIC_PATHS or path.startswith("/mcp"):
+        if path.startswith("/mcp") and is_auth_configured():
+            from app.core.config import settings as app_settings
+
+            if app_settings.mcp_tenant_id:
+                tenant_id_ctx.set(UUID(app_settings.mcp_tenant_id))
+            else:
+                tenant_id_ctx.set(DEV_TENANT_ID)
         return await call_next(request)
 
     auth_header = request.headers.get("Authorization")

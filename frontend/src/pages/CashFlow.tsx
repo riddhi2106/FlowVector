@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { fetchCashFlowAnalysis, type CashFlowAnalysis } from "../api/client";
 import ForecastChart from "../components/ForecastChart";
 import MonthlyForecastChart from "../components/MonthlyForecastChart";
+import PlaidConnect from "../components/PlaidConnect";
 import { useProject } from "../context/ProjectContext";
 
 function formatCurrency(n: number | null | undefined) {
@@ -58,7 +59,13 @@ function FlowList({
   );
 }
 
-function DataQualityBanner({ dq }: { dq: CashFlowAnalysis["data_quality"] }) {
+function DataQualityBanner({
+  dq,
+  dedup,
+}: {
+  dq: CashFlowAnalysis["data_quality"];
+  dedup?: CashFlowAnalysis["deduplication"];
+}) {
   const levelColors: Record<string, string> = {
     insufficient: "border-red-800/50 bg-red-950/20",
     limited: "border-amber-800/50 bg-amber-950/20",
@@ -92,6 +99,14 @@ function DataQualityBanner({ dq }: { dq: CashFlowAnalysis["data_quality"] }) {
           ))}
         </ul>
       )}
+      {dedup && dedup.duplicates_removed > 0 && (
+        <p className="mt-3 text-sm text-slate-300">
+          {dedup.duplicates_removed} invoice/receipt{" "}
+          {dedup.duplicates_removed === 1 ? "entry" : "entries"} matched bank lines and were
+          excluded from totals. {dedup.unmatched_documents} document{" "}
+          {dedup.unmatched_documents === 1 ? "entry" : "entries"} kept as unmatched.
+        </p>
+      )}
     </div>
   );
 }
@@ -101,6 +116,7 @@ export default function CashFlow() {
   const [data, setData] = useState<CashFlowAnalysis | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     if (!activeProject) {
@@ -112,7 +128,7 @@ export default function CashFlow() {
       .then(setData)
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
-  }, [activeProject?.project_id]);
+  }, [activeProject?.project_id, refreshKey]);
 
   if (projectLoading || loading) {
     return <p className="text-slate-400">Analyzing collected documents…</p>;
@@ -128,18 +144,25 @@ export default function CashFlow() {
 
   if (!data?.events_collected) {
     return (
-      <div className="rounded-xl border border-slate-800 bg-slate-900 p-12 text-center">
-        <h1 className="text-2xl font-semibold">No cash flow data yet</h1>
-        <p className="mt-2 text-slate-400">
-          Extract invoices, receipts, or bank statements — they&apos;ll be normalized into inflows
-          and outflows automatically.
-        </p>
-        <Link
-          to="/extract"
-          className="mt-6 inline-block rounded-lg bg-brand-600 px-6 py-3 text-sm font-medium text-white hover:bg-brand-700"
-        >
-          Extract documents
-        </Link>
+      <div className="space-y-6">
+        <div className="rounded-xl border border-slate-800 bg-slate-900 p-12 text-center">
+          <h1 className="text-2xl font-semibold">No cash flow data yet</h1>
+          <p className="mt-2 text-slate-400">
+            Connect a bank account via Plaid or upload invoices, receipts, and bank statements.
+          </p>
+          <Link
+            to="/extract"
+            className="mt-6 inline-block rounded-lg bg-brand-600 px-6 py-3 text-sm font-medium text-white hover:bg-brand-700"
+          >
+            Extract documents
+          </Link>
+        </div>
+        {activeProject && (
+          <PlaidConnect
+            projectId={activeProject.project_id}
+            onSynced={() => setRefreshKey((k) => k + 1)}
+          />
+        )}
       </div>
     );
   }
@@ -170,7 +193,14 @@ export default function CashFlow() {
         </Link>
       </div>
 
-      {dq && <DataQualityBanner dq={dq} />}
+      {dq && <DataQualityBanner dq={dq} dedup={data.deduplication} />}
+
+      {activeProject && (
+        <PlaidConnect
+          projectId={activeProject.project_id}
+          onSynced={() => setRefreshKey((k) => k + 1)}
+        />
+      )}
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <MetricCard

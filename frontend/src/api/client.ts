@@ -101,6 +101,8 @@ export interface CashFlowEvent {
   document_type: DocumentType;
   source_run_id: string;
   source_filename: string | null;
+  is_duplicate?: boolean;
+  duplicate_matched_to?: string | null;
 }
 
 export interface CashFlowAnalysis {
@@ -150,6 +152,13 @@ export interface CashFlowAnalysis {
     recommendations: string[];
   };
   insights: { type: string; title: string; message: string }[];
+  deduplication: {
+    bank_events: number;
+    document_events: number;
+    other_events: number;
+    duplicates_removed: number;
+    unmatched_documents: number;
+  };
   anomalies: { date: string; description: string; amount: number; reason: string }[];
   recurring_expenses: {
     merchant: string;
@@ -237,6 +246,72 @@ export async function fetchCashFlowAnalysis(projectId: string): Promise<CashFlow
     { headers: await authHeaders() },
   );
   return handleResponse<CashFlowAnalysis>(res);
+}
+
+export interface PlaidStatus {
+  project_id: string;
+  connected: boolean;
+  configured: boolean;
+  sandbox_available: boolean;
+  account_name: string | null;
+  item_id: string | null;
+  last_synced_at: string | null;
+  transaction_count: number | null;
+}
+
+export async function fetchPlaidStatus(projectId: string): Promise<PlaidStatus> {
+  const res = await fetch(
+    `/api/v1/plaid/status?project_id=${encodeURIComponent(projectId)}`,
+    { headers: await authHeaders() },
+  );
+  return handleResponse<PlaidStatus>(res);
+}
+
+export async function fetchPlaidLinkToken(projectId: string): Promise<{ link_token: string }> {
+  const res = await fetch(
+    `/api/v1/plaid/link-token?project_id=${encodeURIComponent(projectId)}`,
+    { headers: await authHeaders() },
+  );
+  return handleResponse<{ link_token: string }>(res);
+}
+
+export async function exchangePlaidToken(
+  projectId: string,
+  publicToken: string,
+  accountName: string,
+): Promise<{ item_id: string; message: string }> {
+  const res = await fetch("/api/v1/plaid/exchange", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+    body: JSON.stringify({
+      project_id: projectId,
+      public_token: publicToken,
+      account_name: accountName,
+    }),
+  });
+  return handleResponse(res);
+}
+
+export async function syncPlaid(
+  projectId: string,
+  accountName?: string,
+): Promise<{ transaction_count: number; message: string }> {
+  const res = await fetch("/api/v1/plaid/sync", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+    body: JSON.stringify({ project_id: projectId, account_name: accountName }),
+  });
+  return handleResponse(res);
+}
+
+export async function syncPlaidSandboxDemo(
+  projectId: string,
+): Promise<{ transaction_count: number; message: string }> {
+  const res = await fetch(
+    `/api/v1/plaid/sandbox/demo?project_id=${encodeURIComponent(projectId)}`,
+    { method: "POST", headers: await authHeaders() },
+  );
+  return handleResponse(res);
 }
 
 export async function downloadExtractionExport(runId: string, format: "csv" | "json"): Promise<void> {

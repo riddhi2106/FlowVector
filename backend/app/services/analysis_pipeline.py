@@ -1,10 +1,8 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-import httpx
-
 from app.core.auth import get_tenant_id
-from app.core.config import settings
+from app.services.llm_service import generate_text
 from app.core.state_machine import AnalysisRunStatus, can_transition
 from app.engines.analysis import run_deterministic_analysis
 from app.models.schemas import AnalysisRunDetail, AnalysisRunListResponse, AnalysisRunResponse, AnalysisRunSummary, DashboardSummary
@@ -50,21 +48,15 @@ async def _generate_narrative(analysis: dict, quality_score: float) -> tuple[str
     )
 
     try:
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            response = await client.post(
-                f"{settings.ollama_base_url}/api/generate",
-                json={"model": settings.ollama_model, "prompt": prompt, "stream": False},
+        narrative = await generate_text(prompt)
+        if narrative and pii_session:
+            narrative = unredact_text(
+                narrative,
+                pii_session.get("key"),
+                pii_session.get("provider", "none"),
             )
-            response.raise_for_status()
-            narrative = response.json().get("response", "").strip()
-            if narrative and pii_session:
-                narrative = unredact_text(
-                    narrative,
-                    pii_session.get("key"),
-                    pii_session.get("provider", "none"),
-                )
-            return narrative, pii_session
-    except (httpx.HTTPError, httpx.ConnectError):
+        return narrative, pii_session
+    except Exception:
         return None, pii_session
 
 

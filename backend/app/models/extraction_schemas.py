@@ -125,6 +125,8 @@ class CashFlowEvent(BaseModel):
     document_type: DocumentType
     source_run_id: UUID
     source_filename: str | None = None
+    is_duplicate: bool = False
+    duplicate_matched_to: str | None = None
 
 
 class CashFlowAnalysisResponse(BaseModel):
@@ -136,6 +138,7 @@ class CashFlowAnalysisResponse(BaseModel):
     monthly_forecast: dict[str, Any] = Field(default_factory=dict)
     data_quality: dict[str, Any] = Field(default_factory=dict)
     insights: list[dict[str, str]] = Field(default_factory=list)
+    deduplication: dict[str, int] = Field(default_factory=dict)
     anomalies: list[dict[str, Any]]
     recurring_expenses: list[dict[str, Any]]
     documents_processed: int
@@ -206,3 +209,41 @@ class ExtractionDashboardSummary(BaseModel):
     failed_count: int = 0
     by_type: dict[str, int] = Field(default_factory=dict)
     recent_runs: list[ExtractionRunSummary] = Field(default_factory=list)
+
+
+class PlaidLinkTokenResponse(BaseModel):
+    link_token: str
+
+
+class PlaidExchangeRequest(BaseModel):
+    project_id: UUID
+    public_token: str
+    account_name: str = "Business Checking"
+
+
+class PlaidExchangeResponse(BaseModel):
+    item_id: str
+    message: str
+
+
+class PlaidSyncRequest(BaseModel):
+    project_id: UUID
+    account_name: str | None = None
+
+
+class PlaidSyncResult(BaseModel):
+    project_id: UUID
+    transaction_count: int
+    message: str
+    extraction_run_id: UUID
+
+
+class PlaidStatusResponse(BaseModel):
+    project_id: UUID
+    connected: bool
+    configured: bool = True
+    sandbox_available: bool = False
+    account_name: str | None = None
+    item_id: str | None = None
+    last_synced_at: datetime | None = None
+    transaction_count: int | None = None

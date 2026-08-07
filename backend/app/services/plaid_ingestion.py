@@ -3,7 +3,7 @@ from uuid import UUID
 
 import pandas as pd
 
-from app.core.database import get_tenant_id
+from app.core.auth import get_tenant_id
 from app.models.schemas import IngestResponse
 from app.services.ledger import persist_normalized_ledger
 from app.services.plaid_store import get_plaid_access_token, save_plaid_access_token
@@ -42,11 +42,12 @@ def _plaid_to_canonical(transactions: list[dict]) -> pd.DataFrame:
     return df
 
 
-def store_public_token(public_token: str, account_name: str) -> dict[str, str]:
+def store_public_token(public_token: str, account_name: str, project_id: UUID) -> dict[str, str]:
     access_token, item_id = exchange_public_token(public_token)
     tenant_id = get_tenant_id()
     save_plaid_access_token(
         tenant_id=tenant_id,
+        project_id=project_id,
         access_token=access_token,
         item_id=item_id,
         account_name=account_name,
@@ -54,9 +55,9 @@ def store_public_token(public_token: str, account_name: str) -> dict[str, str]:
     return {"item_id": item_id, "message": "Plaid account linked successfully."}
 
 
-def sync_plaid_transactions(account_name: str | None = None) -> IngestResponse:
+def sync_plaid_transactions(project_id: UUID, account_name: str | None = None) -> IngestResponse:
     tenant_id = get_tenant_id()
-    link = get_plaid_access_token(tenant_id)
+    link = get_plaid_access_token(tenant_id, project_id)
     if not link:
         raise ValueError("No Plaid account linked. Connect via Plaid Link or sandbox demo first.")
 
@@ -79,12 +80,14 @@ def sync_plaid_transactions(account_name: str | None = None) -> IngestResponse:
     )
 
 
-def sandbox_demo_sync(account_name: str = "Plaid Sandbox Checking") -> IngestResponse:
+def sandbox_demo_sync(account_name: str = "Plaid Sandbox Checking", project_id: UUID | None = None) -> IngestResponse:
+    if project_id is None:
+        raise ValueError("project_id is required")
     public_token = create_sandbox_public_token()
-    store_public_token(public_token, account_name)
-    link = get_plaid_access_token(get_tenant_id())
+    store_public_token(public_token, account_name, project_id)
+    link = get_plaid_access_token(get_tenant_id(), project_id)
     if not link:
         raise ValueError("Failed to store Plaid sandbox connection.")
     seed_sandbox_transactions(link["access_token"])
     fire_transactions_sync_webhook(link["access_token"])
-    return sync_plaid_transactions(account_name)
+    return sync_plaid_transactions(project_id, account_name)

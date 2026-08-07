@@ -4,7 +4,7 @@ from datetime import datetime
 from uuid import UUID
 
 from app.core.config import settings
-from app.core.database import get_supabase_client, get_tenant_id
+from app.core.database import get_supabase_client, get_tenant_id, supabase_row, supabase_rows
 from app.core.sanitize import sanitize_for_postgres
 from app.models.extraction_schemas import DocumentType, ExtractionRunStatus
 from app.services.extraction_local_store import (
@@ -118,8 +118,9 @@ def get_document(document_id: UUID) -> LocalDocument | None:
             .maybe_single()
             .execute()
         )
-        if result.data:
-            doc = _row_to_document(result.data)
+        row = supabase_row(result)
+        if row:
+            doc = _row_to_document(row)
             if doc.tenant_id != tenant_id:
                 return None
             if local_doc and local_doc.raw_content:
@@ -176,8 +177,9 @@ def get_extraction_run(run_id: UUID) -> LocalExtractionRun | None:
             .maybe_single()
             .execute()
         )
-        if result.data:
-            return _row_to_extraction_run(result.data)
+        row = supabase_row(result)
+        if row:
+            return _row_to_extraction_run(row)
     run = local_get_extraction_run(run_id)
     if run and run.tenant_id == get_tenant_id():
         return run
@@ -199,5 +201,5 @@ def list_extraction_runs(
         if project_id:
             query = query.eq("project_id", str(project_id))
         result = query.execute()
-        return [_row_to_extraction_run(row) for row in (result.data or [])]
+        return [_row_to_extraction_run(row) for row in supabase_rows(result)]
     return local_list_extraction_runs(tenant_id, limit, project_id)

@@ -1,10 +1,7 @@
-import json
 import re
 from typing import Any
 
-import httpx
-
-from app.core.config import settings
+from app.services.llm_service import generate_json
 from app.models.extraction_schemas import (
     BankStatementData,
     ContractData,
@@ -15,25 +12,8 @@ from app.models.extraction_schemas import (
 )
 
 
-async def _ollama_extract(prompt: str) -> dict[str, Any] | None:
-    try:
-        async with httpx.AsyncClient(timeout=90.0) as client:
-            response = await client.post(
-                f"{settings.ollama_base_url}/api/generate",
-                json={
-                    "model": settings.ollama_model,
-                    "prompt": prompt,
-                    "stream": False,
-                    "format": "json",
-                },
-            )
-            response.raise_for_status()
-            raw = response.json().get("response", "").strip()
-            if not raw:
-                return None
-            return json.loads(raw)
-    except (httpx.HTTPError, httpx.ConnectError, json.JSONDecodeError):
-        return None
+async def _llm_extract(prompt: str) -> dict[str, Any] | None:
+    return await generate_json(prompt)
 
 
 def _regex_invoice_fields(text: str) -> dict[str, Any]:
@@ -81,7 +61,7 @@ Use only values present in the text. Do not invent numbers.
 Document text:
 {text[:12000]}
 """
-    llm_data = await _ollama_extract(prompt) or {}
+    llm_data = await _llm_extract(prompt) or {}
     merged = {**llm_data, **{k: v for k, v in regex_data.items() if v is not None}}
     invoice = InvoiceData.model_validate(merged)
     confidence = {k: 0.85 if v is not None else 0.0 for k, v in invoice.model_dump().items()}
@@ -106,7 +86,7 @@ Use only values present in the text.
 Document text:
 {text[:12000]}
 """
-    llm_data = await _ollama_extract(prompt) or {}
+    llm_data = await _llm_extract(prompt) or {}
     resume = ResumeData.model_validate(llm_data)
     confidence = {k: 0.8 if v else 0.0 for k, v in resume.model_dump().items()}
     return resume, confidence
@@ -129,7 +109,7 @@ Use only values present in the text.
 Document text:
 {text[:12000]}
 """
-    llm_data = await _ollama_extract(prompt) or {}
+    llm_data = await _llm_extract(prompt) or {}
     contract = ContractData.model_validate(llm_data)
     confidence = {k: 0.8 if v else 0.0 for k, v in contract.model_dump().items()}
     return contract, confidence
@@ -152,7 +132,7 @@ Use only values present in the text. Do not invent numbers.
 Document text:
 {text[:12000]}
 """
-    llm_data = await _ollama_extract(prompt) or {}
+    llm_data = await _llm_extract(prompt) or {}
     receipt = ReceiptData.model_validate(llm_data)
     confidence = {k: 0.85 if v is not None else 0.0 for k, v in receipt.model_dump().items()}
     return receipt, confidence
@@ -178,7 +158,7 @@ Use only values present in the text. Do not invent numbers.
 Document text:
 {text[:12000]}
 """
-    llm_data = await _ollama_extract(prompt) or {}
+    llm_data = await _llm_extract(prompt) or {}
     statement = BankStatementData.model_validate(llm_data)
     confidence = {k: 0.8 if v else 0.0 for k, v in statement.model_dump().items()}
     return statement, confidence

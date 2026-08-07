@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "flowvector": {
+      "command": "bash",
+      "args": ["scripts/run_mcp_stdio.sh"],
+      "cwd": "/Users/riddhi/Documents/projects/FlowVector"
+    }
+  }
+}

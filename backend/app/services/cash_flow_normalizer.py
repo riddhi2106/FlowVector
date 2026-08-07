@@ -149,30 +149,11 @@ def events_to_transactions(events: list[CashFlowEvent]) -> list[dict]:
             "category": e.category,
             "document_type": e.document_type.value,
             "source_run_id": str(e.source_run_id),
-            "is_duplicate": False,
+            "is_duplicate": e.is_duplicate,
+            "duplicate_matched_to": e.duplicate_matched_to,
         }
         for e in events
     ]
-
-
-def _bank_run_has_transactions(run: LocalExtractionRun) -> bool:
-    if run.status != ExtractionRunStatus.COMPLETED or not run.extracted_data:
-        return False
-    doc_type = run.document_type or run.detected_type
-    if doc_type != DocumentType.BANK_STATEMENT:
-        return False
-    return bool((run.extracted_data or {}).get("transactions"))
-
-
-def select_events_for_analysis(
-    runs: list[LocalExtractionRun],
-    all_events: list[CashFlowEvent],
-) -> list[CashFlowEvent]:
-    """Prefer bank statement transactions to avoid double-counting invoices/receipts."""
-    bank_run_ids = {run.id for run in runs if _bank_run_has_transactions(run)}
-    if bank_run_ids:
-        return [e for e in all_events if e.source_run_id in bank_run_ids]
-    return all_events
 
 
 def extract_latest_closing_balance(runs: list[LocalExtractionRun]) -> tuple[float | None, bool]:

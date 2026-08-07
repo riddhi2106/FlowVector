@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from app.core.database import get_supabase_client, get_tenant_id
+from app.core.database import get_supabase_client, get_tenant_id, supabase_row, supabase_rows
 from app.services.extraction_local_store import LocalDocument, LocalExtractionRun, _store as extraction_store
 
 _project_store: dict[str, dict] = {"projects": {}}
@@ -43,7 +43,7 @@ def list_projects(tenant_id: UUID) -> list[LocalProject]:
             .order("created_at", desc=False)
             .execute()
         )
-        return [_row_to_project(row) for row in (result.data or [])]
+        return [_row_to_project(row) for row in supabase_rows(result)]
 
     projects: dict = _project_store["projects"]
     return sorted(
@@ -64,8 +64,9 @@ def get_project(project_id: UUID) -> LocalProject | None:
             .maybe_single()
             .execute()
         )
-        if result.data:
-            return _row_to_project(result.data)
+        row = supabase_row(result)
+        if row:
+            return _row_to_project(row)
         return None
 
     project = _project_store["projects"].get(str(project_id))

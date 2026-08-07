@@ -28,6 +28,15 @@ class Settings(BaseSettings):
     plaid_secret: str = ""
     plaid_env: str = "sandbox"
 
+    # Google AI Studio (Gemma) — primary LLM
+    google_api_key: str = ""
+    gemma_model: str = "gemma-3-12b-it"
+    llm_provider: str = "auto"  # auto | google | ollama
+
+    # MCP server (stdio / HTTP at /mcp)
+    mcp_tenant_id: str = ""
+
+    # Ollama fallback (local dev when GOOGLE_API_KEY is unset)
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "gemma:7b"
 

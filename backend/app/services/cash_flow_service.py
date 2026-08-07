@@ -3,18 +3,16 @@
 from collections import Counter
 from uuid import UUID
 
-import httpx
-
 from app.core.auth import get_tenant_id
-from app.core.config import settings
 from app.engines.analysis import run_deterministic_analysis
 from app.engines.prediction_engine import run_prediction_analysis
 from app.models.extraction_schemas import CashFlowAnalysisResponse, CashFlowEvent, ExtractionRunStatus
+from app.services.llm_service import generate_text
+from app.services.cash_flow_dedup import deduplicate_events
 from app.services.cash_flow_normalizer import (
     events_to_transactions,
     extract_latest_closing_balance,
     normalize_extraction_to_events,
-    select_events_for_analysis,
 )
 from app.services.extraction_store import list_extraction_runs
 from app.services.project_service import require_project
@@ -55,16 +53,7 @@ Key insights:
 
 Write a plain-language summary for the business owner:"""
 
-    try:
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            response = await client.post(
-                f"{settings.ollama_base_url}/api/generate",
-                json={"model": settings.ollama_model, "prompt": prompt, "stream": False},
-            )
-            response.raise_for_status()
-            return response.json().get("response", "").strip() or None
-    except (httpx.HTTPError, httpx.ConnectError):
-        return None
+    return await generate_text(prompt)
 
 
 async def run_cash_flow_analysis(project_id: UUID) -> CashFlowAnalysisResponse:
@@ -85,20 +74,22 @@ async def run_cash_flow_analysis(project_id: UUID) -> CashFlowAnalysisResponse:
             by_type[dtype.value] += 1
         all_events.extend(normalize_extraction_to_events(run))
 
-    analysis_events = select_events_for_analysis(runs, all_events)
+    all_events, dedup_summary = deduplicate_events(all_events)
+    analysis_events = [e for e in all_events if not e.is_duplicate]
     inflows = [e for e in analysis_events if e.amount > 0]
     outflows = [e for e in analysis_events if e.amount < 0]
 
     inflows.sort(key=lambda e: e.event_date, reverse=True)
     outflows.sort(key=lambda e: e.event_date, reverse=True)
 
-    transactions = events_to_transactions(analysis_events)
+    transactions = events_to_transactions(all_events)
+    active_transactions = [t for t in transactions if not t.get("is_duplicate")]
     cash_anchor, has_bank = extract_latest_closing_balance(runs)
     bank_balance_available = cash_anchor is not None
 
-    if transactions:
+    if active_transactions:
         prediction = run_prediction_analysis(
-            transactions,
+            active_transactions,
             cash_anchor=cash_anchor,
             has_bank_statement=has_bank,
             bank_balance_available=bank_balance_available,
@@ -110,8 +101,22 @@ async def run_cash_flow_analysis(project_id: UUID) -> CashFlowAnalysisResponse:
         anomalies = prediction["anomalies"]
         recurring = prediction["recurring_expenses"]
 
-        daily_result = run_deterministic_analysis(transactions)
+        daily_result = run_deterministic_analysis(active_transactions)
         forecast = daily_result["forecast"]
+
+        if dedup_summary.duplicates_removed > 0:
+            insights.insert(
+                0,
+                {
+                    "type": "info",
+                    "title": "Duplicates removed",
+                    "message": (
+                        f"{dedup_summary.duplicates_removed} invoice/receipt "
+                        f"{'entry' if dedup_summary.duplicates_removed == 1 else 'entries'} "
+                        "matched bank statement lines and were excluded from totals."
+                    ),
+                },
+            )
     else:
         metrics = {
             "cash_position": 0,
@@ -163,6 +168,7 @@ async def run_cash_flow_analysis(project_id: UUID) -> CashFlowAnalysisResponse:
         monthly_forecast=monthly_forecast,
         data_quality=data_quality,
         insights=insights,
+        deduplication=dedup_summary.as_dict(),
         anomalies=anomalies,
         recurring_expenses=recurring,
         documents_processed=docs_processed,

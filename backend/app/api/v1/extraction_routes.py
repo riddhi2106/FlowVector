@@ -11,6 +11,12 @@ from app.models.extraction_schemas import (
     ExtractionRunDetail,
     ExtractionRunListResponse,
     ExtractionRunResponse,
+    PlaidExchangeRequest,
+    PlaidExchangeResponse,
+    PlaidLinkTokenResponse,
+    PlaidStatusResponse,
+    PlaidSyncRequest,
+    PlaidSyncResult,
 )
 from app.models.project_schemas import ProjectCreate, ProjectListResponse, ProjectSummary
 from app.services.cash_flow_service import run_cash_flow_analysis
@@ -23,6 +29,15 @@ from app.services.extraction_pipeline import (
     upload_document,
 )
 from app.services.project_service import create_user_project, list_user_projects
+from app.services.plaid_cash_flow_service import (
+    create_project_link_token,
+    get_plaid_status,
+    link_plaid_account,
+    sandbox_demo_sync,
+    sync_project_plaid,
+)
+from app.services.plaid_service import PlaidNotConfiguredError
+from app.core.config import settings
 
 router = APIRouter(prefix="/api/v1")
 
@@ -146,3 +161,50 @@ async def dashboard_summary(project_id: str = Query(...)) -> ExtractionDashboard
 @router.get("/cashflow/analysis", response_model=CashFlowAnalysisResponse)
 async def cashflow_analysis(project_id: str = Query(...)) -> CashFlowAnalysisResponse:
     return await run_cash_flow_analysis(_parse_project_id(project_id))
+
+
+@router.get("/plaid/status", response_model=PlaidStatusResponse)
+async def plaid_status(project_id: str = Query(...)) -> PlaidStatusResponse:
+    return get_plaid_status(_parse_project_id(project_id))
+
+
+@router.get("/plaid/link-token", response_model=PlaidLinkTokenResponse)
+async def plaid_link_token(project_id: str = Query(...)) -> PlaidLinkTokenResponse:
+    try:
+        token = create_project_link_token(_parse_project_id(project_id))
+        return PlaidLinkTokenResponse(link_token=token)
+    except PlaidNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@router.post("/plaid/exchange", response_model=PlaidExchangeResponse)
+async def plaid_exchange(request: PlaidExchangeRequest) -> PlaidExchangeResponse:
+    try:
+        result = link_plaid_account(request.project_id, request.public_token, request.account_name)
+        return PlaidExchangeResponse(item_id=result["item_id"], message=result["message"])
+    except PlaidNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/plaid/sync", response_model=PlaidSyncResult)
+async def plaid_sync(request: PlaidSyncRequest) -> PlaidSyncResult:
+    try:
+        return sync_project_plaid(request.project_id, request.account_name)
+    except PlaidNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/plaid/sandbox/demo", response_model=PlaidSyncResult)
+async def plaid_sandbox_demo(project_id: str = Query(...)) -> PlaidSyncResult:
+    if settings.plaid_env != "sandbox":
+        raise HTTPException(status_code=400, detail="Sandbox demo requires PLAID_ENV=sandbox.")
+    try:
+        return sandbox_demo_sync(_parse_project_id(project_id))
+    except PlaidNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
