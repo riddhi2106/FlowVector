@@ -18,6 +18,11 @@ set +a
 VERCEL_URL="${1:-}"
 
 echo "=== Render environment variables ==="
+echo "Render service settings:"
+echo "  Root Directory: (leave empty — repo root, NOT backend/ or frontend/)"
+echo "  Dockerfile path: backend/Dockerfile"
+echo "  Docker context: backend"
+echo ""
 echo "Copy these into Render → flowvector-api → Environment"
 echo ""
 echo "SUPABASE_URL=${SUPABASE_URL}"

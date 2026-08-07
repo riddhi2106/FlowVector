@@ -1,12 +1,14 @@
 # Render.com — free API backend (pairs with Vercel frontend)
 # https://dashboard.render.com → New → Blueprint → connect GitHub repo
+#
+# Important: leave Render "Root Directory" empty (repo root). Do not set it to backend/ or frontend/.
 
 services:
   - type: web
     name: flowvector-api
     runtime: docker
-    dockerfilePath: ./Dockerfile.api
-    dockerContext: .
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
     plan: free
     region: oregon
     healthCheckPath: /health
