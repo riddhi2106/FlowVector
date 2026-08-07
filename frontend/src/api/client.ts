@@ -1,5 +1,12 @@
 import { supabase, authEnabled } from "../lib/supabase";
 
+/** Empty in dev (Vite proxy). Set in Vercel to your API host, e.g. https://flowvector.onrender.com */
+const API_BASE = (import.meta.env.VITE_API_URL ?? "").replace(/\/$/, "");
+
+function apiUrl(path: string): string {
+  return `${API_BASE}${path}`;
+}
+
 export class AuthRequiredError extends Error {
   constructor(message = "Authentication required") {
     super(message);
@@ -9,9 +16,18 @@ export class AuthRequiredError extends Error {
 
 async function authHeaders(): Promise<HeadersInit> {
   if (!authEnabled || !supabase) return {};
-  const { data } = await supabase.auth.getSession();
-  const token = data.session?.access_token;
-  return token ? { Authorization: `Bearer ${token}` } : {};
+  const {
+    data: { session },
+    error,
+  } = await supabase.auth.getSession();
+  if (error || !session?.access_token) return {};
+  const expiresAt = session.expires_at ?? 0;
+  if (expiresAt * 1000 < Date.now() + 60_000) {
+    const { data: refreshed } = await supabase.auth.refreshSession();
+    const token = refreshed.session?.access_token ?? session.access_token;
+    return { Authorization: `Bearer ${token}` };
+  }
+  return { Authorization: `Bearer ${session.access_token}` };
 }
 
 export type DocumentType =
@@ -185,13 +201,13 @@ async function handleResponse<T>(res: Response): Promise<T> {
 }
 
 export async function fetchProjects(): Promise<ProjectSummary[]> {
-  const res = await fetch("/api/v1/projects", { headers: await authHeaders() });
+  const res = await fetch(apiUrl("/api/v1/projects"), { headers: await authHeaders() });
   const body = await handleResponse<{ projects: ProjectSummary[] }>(res);
   return body.projects;
 }
 
 export async function createProject(name: string): Promise<ProjectSummary> {
-  const res = await fetch("/api/v1/projects", {
+  const res = await fetch(apiUrl("/api/v1/projects"), {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(await authHeaders()) },
     body: JSON.stringify({ name }),
@@ -210,7 +226,7 @@ export async function uploadDocument(
   form.append("project_id", projectId);
   if (documentType) form.append("document_type", documentType);
   if (flowDirection) form.append("flow_direction", flowDirection);
-  const res = await fetch("/api/v1/documents/upload", {
+  const res = await fetch(apiUrl("/api/v1/documents/upload"), {
     method: "POST",
     headers: await authHeaders(),
     body: form,
@@ -219,13 +235,13 @@ export async function uploadDocument(
 }
 
 export async function fetchExtractionDetail(runId: string): Promise<ExtractionRunDetail> {
-  const res = await fetch(`/api/v1/extractions/${runId}`, { headers: await authHeaders() });
+  const res = await fetch(apiUrl(`/api/v1/extractions/${runId}`), { headers: await authHeaders() });
   return handleResponse<ExtractionRunDetail>(res);
 }
 
 export async function fetchExtractions(projectId: string, limit = 50): Promise<ExtractionRunSummary[]> {
   const res = await fetch(
-    `/api/v1/extractions?project_id=${encodeURIComponent(projectId)}&limit=${limit}`,
+    apiUrl(`/api/v1/extractions?project_id=${encodeURIComponent(projectId)}&limit=${limit}`),
     { headers: await authHeaders() },
   );
   const body = await handleResponse<{ runs: ExtractionRunSummary[] }>(res);
@@ -234,7 +250,7 @@ export async function fetchExtractions(projectId: string, limit = 50): Promise<E
 
 export async function fetchDashboardSummary(projectId: string): Promise<ExtractionDashboardSummary> {
   const res = await fetch(
-    `/api/v1/dashboard/summary?project_id=${encodeURIComponent(projectId)}`,
+    apiUrl(`/api/v1/dashboard/summary?project_id=${encodeURIComponent(projectId)}`),
     { headers: await authHeaders() },
   );
   return handleResponse<ExtractionDashboardSummary>(res);
@@ -242,7 +258,7 @@ export async function fetchDashboardSummary(projectId: string): Promise<Extracti
 
 export async function fetchCashFlowAnalysis(projectId: string): Promise<CashFlowAnalysis> {
   const res = await fetch(
-    `/api/v1/cashflow/analysis?project_id=${encodeURIComponent(projectId)}`,
+    apiUrl(`/api/v1/cashflow/analysis?project_id=${encodeURIComponent(projectId)}`),
     { headers: await authHeaders() },
   );
   return handleResponse<CashFlowAnalysis>(res);
@@ -261,7 +277,7 @@ export interface PlaidStatus {
 
 export async function fetchPlaidStatus(projectId: string): Promise<PlaidStatus> {
   const res = await fetch(
-    `/api/v1/plaid/status?project_id=${encodeURIComponent(projectId)}`,
+    apiUrl(`/api/v1/plaid/status?project_id=${encodeURIComponent(projectId)}`),
     { headers: await authHeaders() },
   );
   return handleResponse<PlaidStatus>(res);
@@ -269,7 +285,7 @@ export async function fetchPlaidStatus(projectId: string): Promise<PlaidStatus> 
 
 export async function fetchPlaidLinkToken(projectId: string): Promise<{ link_token: string }> {
   const res = await fetch(
-    `/api/v1/plaid/link-token?project_id=${encodeURIComponent(projectId)}`,
+    apiUrl(`/api/v1/plaid/link-token?project_id=${encodeURIComponent(projectId)}`),
     { headers: await authHeaders() },
   );
   return handleResponse<{ link_token: string }>(res);
@@ -280,7 +296,7 @@ export async function exchangePlaidToken(
   publicToken: string,
   accountName: string,
 ): Promise<{ item_id: string; message: string }> {
-  const res = await fetch("/api/v1/plaid/exchange", {
+  const res = await fetch(apiUrl("/api/v1/plaid/exchange"), {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(await authHeaders()) },
     body: JSON.stringify({
@@ -296,7 +312,7 @@ export async function syncPlaid(
   projectId: string,
   accountName?: string,
 ): Promise<{ transaction_count: number; message: string }> {
-  const res = await fetch("/api/v1/plaid/sync", {
+  const res = await fetch(apiUrl("/api/v1/plaid/sync"), {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(await authHeaders()) },
     body: JSON.stringify({ project_id: projectId, account_name: accountName }),
@@ -308,14 +324,14 @@ export async function syncPlaidSandboxDemo(
   projectId: string,
 ): Promise<{ transaction_count: number; message: string }> {
   const res = await fetch(
-    `/api/v1/plaid/sandbox/demo?project_id=${encodeURIComponent(projectId)}`,
+    apiUrl(`/api/v1/plaid/sandbox/demo?project_id=${encodeURIComponent(projectId)}`),
     { method: "POST", headers: await authHeaders() },
   );
   return handleResponse(res);
 }
 
 export async function downloadExtractionExport(runId: string, format: "csv" | "json"): Promise<void> {
-  const res = await fetch(`/api/v1/extractions/${runId}/export?format=${format}`, {
+  const res = await fetch(apiUrl(`/api/v1/extractions/${runId}/export?format=${format}`), {
     headers: await authHeaders(),
   });
   if (res.status === 401) {

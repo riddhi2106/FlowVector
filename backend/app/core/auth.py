@@ -58,8 +58,12 @@ def resolve_tenant_from_token(token: str) -> UUID:
 
 
 async def auth_middleware(request: Request, call_next):
+    # CORS preflight must pass through without a Bearer token
+    if request.method == "OPTIONS":
+        return await call_next(request)
+
     path = request.url.path
-    if path in PUBLIC_PATHS or path.startswith("/mcp"):
+    if path in PUBLIC_PATHS or path.startswith("/health") or path.startswith("/mcp"):
         if path.startswith("/mcp") and is_auth_configured():
             from app.core.config import settings as app_settings
 
@@ -67,6 +71,10 @@ async def auth_middleware(request: Request, call_next):
                 tenant_id_ctx.set(UUID(app_settings.mcp_tenant_id))
             else:
                 tenant_id_ctx.set(DEV_TENANT_ID)
+        return await call_next(request)
+
+    # SPA + static assets (production: frontend served from same origin)
+    if request.method in ("GET", "HEAD") and not path.startswith("/api/"):
         return await call_next(request)
 
     auth_header = request.headers.get("Authorization")
