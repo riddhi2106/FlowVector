@@ -52,5 +52,12 @@ class Settings(BaseSettings):
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
+    @property
+    def cors_origin_regex(self) -> str | None:
+        """Allow any Vercel preview/production URL when deployed."""
+        if self.environment == "production":
+            return r"https://.*\.vercel\.app"
+        return None
+
 
 settings = Settings()

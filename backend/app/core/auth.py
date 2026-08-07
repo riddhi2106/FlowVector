@@ -42,19 +42,24 @@ def _decode_jwt_sub(token: str) -> UUID:
 
 
 def resolve_tenant_from_token(token: str) -> UUID:
-    if settings.supabase_url and settings.supabase_anon_key:
-        from supabase import create_client
+    try:
+        if settings.supabase_url and settings.supabase_anon_key:
+            from supabase import create_client
 
-        client = create_client(settings.supabase_url, settings.supabase_anon_key)
-        response = client.auth.get_user(token)
-        if not response or not response.user:
-            raise HTTPException(status_code=401, detail="Invalid token")
-        return UUID(response.user.id)
+            client = create_client(settings.supabase_url, settings.supabase_anon_key)
+            response = client.auth.get_user(token)
+            if not response or not response.user:
+                raise HTTPException(status_code=401, detail="Invalid token")
+            return UUID(response.user.id)
 
-    if settings.environment == "development":
-        return _decode_jwt_sub(token)
+        if settings.environment == "development":
+            return _decode_jwt_sub(token)
 
-    raise HTTPException(status_code=401, detail="Authentication not configured")
+        raise HTTPException(status_code=401, detail="Authentication not configured")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=401, detail="Invalid token") from exc
 
 
 async def auth_middleware(request: Request, call_next):
