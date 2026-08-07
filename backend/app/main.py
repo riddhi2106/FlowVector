@@ -54,6 +54,15 @@ async def health_supabase() -> dict:
 
 def _mount_frontend() -> None:
     if not STATIC_ROOT.is_dir():
+        @app.get("/", include_in_schema=False)
+        async def api_root() -> dict:
+            return {
+                "service": "FlowVector API",
+                "docs": "/docs",
+                "health": "/health",
+                "api": "/api/v1",
+                "hint": "Host the React app on Vercel; set BACKEND_URL or VITE_API_URL to this host.",
+            }
         return
 
     assets_dir = STATIC_ROOT / "assets"

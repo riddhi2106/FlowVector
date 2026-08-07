@@ -1,7 +1,15 @@
 import { supabase, authEnabled } from "../lib/supabase";
 
-/** Empty in dev (Vite proxy). Set in Vercel to your API host, e.g. https://flowvector.onrender.com */
-const API_BASE = (import.meta.env.VITE_API_URL ?? "").replace(/\/$/, "");
+/** Empty in dev (Vite proxy) or on Vercel (serverless /api proxy). Set VITE_API_URL only for direct cross-origin calls. */
+const API_BASE = normalizeApiBase(import.meta.env.VITE_API_URL ?? "");
+
+function normalizeApiBase(base: string): string {
+  const trimmed = base.trim().replace(/\/$/, "");
+  if (!trimmed) return "";
+  if (trimmed.endsWith("/api/v1")) return trimmed.slice(0, -"/api/v1".length);
+  if (trimmed.endsWith("/api")) return trimmed.slice(0, -"/api".length);
+  return trimmed;
+}
 
 function apiUrl(path: string): string {
   return `${API_BASE}${path}`;
@@ -195,7 +203,13 @@ async function handleResponse<T>(res: Response): Promise<T> {
   }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.detail ?? `Request failed (${res.status})`);
+    const detail = body.detail ?? `Request failed (${res.status})`;
+    if (res.status === 404 && detail === "Not Found") {
+      throw new Error(
+        `${detail} — check VITE_API_URL / BACKEND_URL on Vercel points to your Render API (not the Vercel site URL).`,
+      );
+    }
+    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
   }
   return res.json();
 }

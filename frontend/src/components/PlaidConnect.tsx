@@ -144,25 +144,31 @@ export default function PlaidConnect({ projectId, onSynced }: PlaidConnectProps)
     );
   }
 
+  if (!status) {
+    return null;
+  }
+
+  const plaid = status;
+
   return (
     <div className="rounded-xl border border-slate-800 bg-slate-900 p-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h2 className="text-lg font-semibold">Bank connection</h2>
           <p className="mt-1 text-sm text-slate-400">
-            {status.connected
-              ? `Connected: ${status.account_name ?? "Plaid account"}`
+            {plaid.connected
+              ? `Connected: ${plaid.account_name ?? "Plaid account"}`
               : "Connect a bank account to auto-sync transactions into cash-flow analysis."}
           </p>
-          {status.connected && status.last_synced_at && (
+          {plaid.connected && plaid.last_synced_at && (
             <p className="mt-1 text-xs text-slate-500">
-              Last synced {new Date(status.last_synced_at).toLocaleString()}
-              {status.transaction_count != null && ` · ${status.transaction_count} transactions`}
+              Last synced {new Date(plaid.last_synced_at).toLocaleString()}
+              {plaid.transaction_count != null && ` · ${plaid.transaction_count} transactions`}
             </p>
           )}
         </div>
         <div className="flex flex-wrap gap-2">
-          {status.connected ? (
+          {plaid.connected ? (
             <button
               type="button"
               onClick={handleSync}
@@ -190,7 +196,7 @@ export default function PlaidConnect({ projectId, onSynced }: PlaidConnectProps)
               </button>
             </>
           )}
-          {status.sandbox_available && (
+          {plaid.sandbox_available && (
             <button
               type="button"
               onClick={handleSandboxDemo}
