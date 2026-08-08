@@ -6,6 +6,22 @@ from uuid import UUID
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 
+_DATE_FORMATS = (
+    "%Y-%m-%d",
+    "%d %b %Y",
+    "%d %B %Y",
+    "%d-%b-%Y",
+    "%d-%B-%Y",
+    "%d/%m/%Y",
+    "%d-%m-%Y",
+    "%m/%d/%Y",
+    "%b %d, %Y",
+    "%B %d, %Y",
+    "%Y/%m/%d",
+    "%d.%m.%Y",
+)
+
+
 def coerce_float(value: Any) -> float | None:
     """Parse LLM/OCR numeric strings; empty or junk → None."""
     if value is None:
@@ -28,6 +44,32 @@ def coerce_float(value: Any) -> float | None:
             return float(text)
         except ValueError:
             return None
+    return None
+
+
+def coerce_date(value: Any) -> date | None:
+    """Parse LLM date strings like '06 Jul 2026' or ISO dates; empty/junk → None."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text or text.lower() in ("null", "none", "n/a", "-"):
+        return None
+    # Prefer ISO first
+    try:
+        return date.fromisoformat(text[:10])
+    except ValueError:
+        pass
+    for fmt in _DATE_FORMATS:
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
     return None
 
 
@@ -98,6 +140,11 @@ class InvoiceData(ExtractionModel):
     bill_to: str | None = None
     line_items: list[InvoiceLineItem] = Field(default_factory=list)
 
+    @field_validator("invoice_date", "due_date", mode="before")
+    @classmethod
+    def _coerce_dates(cls, value: Any) -> date | None:
+        return coerce_date(value)
+
     @field_validator("subtotal", "tax", "total", mode="before")
     @classmethod
     def _coerce_numeric(cls, value: Any) -> float | None:
@@ -149,7 +196,7 @@ class ContractParty(BaseModel):
     role: str | None = None
 
 
-class ContractData(BaseModel):
+class ContractData(ExtractionModel):
     title: str | None = None
     parties: list[ContractParty] = Field(default_factory=list)
     effective_date: date | None = None
@@ -157,6 +204,11 @@ class ContractData(BaseModel):
     governing_law: str | None = None
     payment_terms: str | None = None
     key_clauses: list[str] = Field(default_factory=list)
+
+    @field_validator("effective_date", "expiration_date", mode="before")
+    @classmethod
+    def _coerce_dates(cls, value: Any) -> date | None:
+        return coerce_date(value)
 
 
 class ReceiptLineItem(ExtractionModel):
@@ -178,6 +230,11 @@ class ReceiptData(ExtractionModel):
     payment_method: str | None = None
     line_items: list[ReceiptLineItem] = Field(default_factory=list)
 
+    @field_validator("receipt_date", mode="before")
+    @classmethod
+    def _coerce_dates(cls, value: Any) -> date | None:
+        return coerce_date(value)
+
     @field_validator("subtotal", "tax", "total", mode="before")
     @classmethod
     def _coerce_numeric(cls, value: Any) -> float | None:
@@ -191,6 +248,11 @@ class BankTransaction(ExtractionModel):
     debit: float | None = None
     credit: float | None = None
     balance: float | None = None
+
+    @field_validator("transaction_date", mode="before")
+    @classmethod
+    def _coerce_dates(cls, value: Any) -> date | None:
+        return coerce_date(value)
 
     @field_validator("amount", "debit", "credit", "balance", mode="before")
     @classmethod
@@ -220,6 +282,11 @@ class BankStatementData(ExtractionModel):
     opening_balance: float | None = None
     closing_balance: float | None = None
     transactions: list[BankTransaction] = Field(default_factory=list)
+
+    @field_validator("period_start", "period_end", mode="before")
+    @classmethod
+    def _coerce_dates(cls, value: Any) -> date | None:
+        return coerce_date(value)
 
     @field_validator("opening_balance", "closing_balance", mode="before")
     @classmethod

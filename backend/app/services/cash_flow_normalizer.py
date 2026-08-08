@@ -2,32 +2,23 @@ from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
-from app.models.extraction_schemas import CashFlowEvent, DocumentType, ExtractionRunStatus
+from app.models.extraction_schemas import (
+    CashFlowEvent,
+    DocumentType,
+    ExtractionRunStatus,
+    coerce_date,
+    coerce_float,
+)
 from app.services.extraction_local_store import LocalExtractionRun
 from app.services.extraction_store import get_document
 
 
 def _parse_date(value: Any) -> date | None:
-    if value is None:
-        return None
-    if isinstance(value, date):
-        return value
-    if isinstance(value, datetime):
-        return value.date()
-    text = str(value).strip()[:10]
-    try:
-        return date.fromisoformat(text)
-    except ValueError:
-        return None
+    return coerce_date(value)
 
 
 def _float(value: Any) -> float | None:
-    if value is None:
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
+    return coerce_float(value)
 
 
 def _base_event(
