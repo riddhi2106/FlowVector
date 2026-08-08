@@ -286,13 +286,25 @@ class BankTransaction(ExtractionModel):
 
     @model_validator(mode="after")
     def _resolve_amount(self) -> "BankTransaction":
-        amount = self.amount
-        if amount is None and self.debit is not None:
-            amount = -abs(self.debit)
-        elif amount is None and self.credit is not None:
-            amount = abs(self.credit)
-        if amount is None:
+        debit = abs(self.debit) if self.debit is not None else None
+        credit = abs(self.credit) if self.credit is not None else None
+
+        # Debit/Credit columns are authoritative for Indian and most bank statements.
+        if debit and credit:
+            # Prefer the non-zero column; if both set, take the larger as the movement.
+            if debit >= credit:
+                amount = -debit
+            else:
+                amount = credit
+        elif debit:
+            amount = -debit
+        elif credit:
+            amount = credit
+        elif self.amount is not None:
+            amount = self.amount
+        else:
             raise ValueError("transaction amount is required")
+
         self.amount = amount
         if not self.description:
             self.description = "Bank transaction"
@@ -332,6 +344,27 @@ class BankStatementData(ExtractionModel):
         if len(text) == 3 and text.isalpha():
             return text
         return None
+
+    @model_validator(mode="after")
+    def _correct_transaction_signs(self) -> "BankStatementData":
+        """If opening/closing balances exist, flip all txns when that better explains the change."""
+        if (
+            self.opening_balance is None
+            or self.closing_balance is None
+            or not self.transactions
+        ):
+            return self
+
+        expected_net = self.closing_balance - self.opening_balance
+        actual_net = sum(t.amount or 0 for t in self.transactions)
+        flipped_net = -actual_net
+
+        # Prefer the orientation that matches the balance change.
+        if abs(flipped_net - expected_net) + 1 < abs(actual_net - expected_net):
+            for txn in self.transactions:
+                if txn.amount is not None:
+                    txn.amount = -txn.amount
+        return self
 
     @field_validator("transactions", mode="before")
     @classmethod

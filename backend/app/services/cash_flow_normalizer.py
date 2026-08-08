@@ -41,64 +41,11 @@ def _base_event(
     )
 
 
-def _resolve_invoice_direction(data: dict[str, Any]) -> str:
-    """Prefer extracted flow_direction; fall back to metadata then payable."""
-    direction = data.get("flow_direction")
-    if direction in ("payable", "receivable"):
-        return direction
-    meta = data.get("_meta") or {}
-    meta_dir = meta.get("flow_direction")
-    if meta_dir in ("payable", "receivable"):
-        return meta_dir
-    return "payable"
-
-
-def _invoice_events(run: LocalExtractionRun, data: dict[str, Any]) -> list[CashFlowEvent]:
-    total = _float(data.get("total"))
-    if total is None:
-        return []
-
-    direction = _resolve_invoice_direction(data)
-    signed = total if direction == "receivable" else -abs(total)
-
-    event_date = (
-        _parse_date(data.get("invoice_date"))
-        or _parse_date(data.get("due_date"))
-        or run.completed_at.date()
-        if run.completed_at
-        else date.today()
-    )
-    vendor = data.get("vendor_name") or "Invoice"
-    inv_num = data.get("invoice_number")
-    desc = f"{vendor}" + (f" #{inv_num}" if inv_num else "")
-    category = "accounts_receivable" if direction == "receivable" else "accounts_payable"
-
-    return [_base_event(run=run, event_date=event_date, amount=signed, description=desc, category=category)]
-
-
-def _receipt_events(run: LocalExtractionRun, data: dict[str, Any]) -> list[CashFlowEvent]:
-    total = _float(data.get("total"))
-    if total is None:
-        return []
-    event_date = _parse_date(data.get("receipt_date")) or (
-        run.completed_at.date() if run.completed_at else date.today()
-    )
-    merchant = data.get("merchant") or "Receipt"
-    return [
-        _base_event(
-            run=run,
-            event_date=event_date,
-            amount=-abs(total),
-            description=merchant,
-            category="operating_expense",
-        )
-    ]
-
-
 def _bank_statement_events(run: LocalExtractionRun, data: dict[str, Any]) -> list[CashFlowEvent]:
+    """Bank lines: debit → outflow (negative), credit → inflow (positive)."""
     events: list[CashFlowEvent] = []
     for txn in data.get("transactions") or []:
-        amount = _float(txn.get("amount"))
+        amount = _signed_bank_amount(txn)
         if amount is None or amount == 0:
             continue
         event_date = _parse_date(txn.get("transaction_date")) or (
@@ -116,6 +63,77 @@ def _bank_statement_events(run: LocalExtractionRun, data: dict[str, Any]) -> lis
             )
         )
     return events
+
+
+def _signed_bank_amount(txn: dict[str, Any]) -> float | None:
+    """Prefer debit/credit columns so LLM sign mistakes on `amount` don't flip inflows/outflows."""
+    debit = _float(txn.get("debit"))
+    credit = _float(txn.get("credit"))
+    amount = _float(txn.get("amount"))
+
+    if debit is not None and debit != 0 and (credit is None or credit == 0):
+        return -abs(debit)
+    if credit is not None and credit != 0 and (debit is None or debit == 0):
+        return abs(credit)
+    if debit is not None and credit is not None and debit != 0 and credit != 0:
+        return -abs(debit) if abs(debit) >= abs(credit) else abs(credit)
+    return amount
+
+
+def _resolve_invoice_direction(data: dict[str, Any]) -> str:
+    """Prefer extracted flow_direction (already heuristic-resolved at extract time)."""
+    direction = data.get("flow_direction")
+    if direction in ("payable", "receivable"):
+        return direction
+    meta = data.get("_meta") or {}
+    meta_dir = meta.get("flow_direction")
+    if meta_dir in ("payable", "receivable"):
+        return meta_dir
+    return "payable"
+
+
+def _invoice_events(run: LocalExtractionRun, data: dict[str, Any]) -> list[CashFlowEvent]:
+    total = _float(data.get("total"))
+    if total is None:
+        return []
+
+    direction = _resolve_invoice_direction(data)
+    # payable = business pays (outflow / negative); receivable = customer pays us (inflow / positive)
+    signed = abs(total) if direction == "receivable" else -abs(total)
+
+    event_date = (
+        _parse_date(data.get("invoice_date"))
+        or _parse_date(data.get("due_date"))
+        or run.completed_at.date()
+        if run.completed_at
+        else date.today()
+    )
+    vendor = data.get("vendor_name") or "Invoice"
+    inv_num = data.get("invoice_number")
+    desc = f"{vendor}" + (f" #{inv_num}" if inv_num else "")
+    category = "accounts_receivable" if direction == "receivable" else "accounts_payable"
+
+    return [_base_event(run=run, event_date=event_date, amount=signed, description=desc, category=category)]
+
+
+def _receipt_events(run: LocalExtractionRun, data: dict[str, Any]) -> list[CashFlowEvent]:
+    """Receipts are purchases the business paid for → always outflow."""
+    total = _float(data.get("total"))
+    if total is None:
+        return []
+    event_date = _parse_date(data.get("receipt_date")) or (
+        run.completed_at.date() if run.completed_at else date.today()
+    )
+    merchant = data.get("merchant") or "Receipt"
+    return [
+        _base_event(
+            run=run,
+            event_date=event_date,
+            amount=-abs(total),
+            description=merchant,
+            category="operating_expense",
+        )
+    ]
 
 
 def _contract_events(run: LocalExtractionRun, data: dict[str, Any]) -> list[CashFlowEvent]:

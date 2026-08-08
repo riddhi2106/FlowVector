@@ -67,10 +67,10 @@ Return JSON only with this structure:
   "bill_to": string or null,
   "line_items": [{{"description": string, "quantity": number or null, "unit_price": number or null, "amount": number}}]
 }}
-flow_direction rules:
-- "payable" = this is a bill/vendor invoice the business must pay (outflow)
-- "receivable" = this is an invoice the business issued to a customer (inflow)
-Infer from language: "Bill To" naming the business → usually payable; invoice from the business to a customer → receivable.
+flow_direction (critical — cash-flow sign depends on this):
+- "payable" = vendor/supplier BILL the business must PAY (money OUT / outflow). Typical labels: Bill To = the business, Remit To / Pay To = vendor, Amount Due to vendor.
+- "receivable" = sales invoice the business ISSUED to a customer (money IN / inflow). Typical: From/Seller = the business, Bill To = customer, "Please pay us".
+When unsure, choose "payable" (most uploaded PDFs are bills the business pays).
 Use only values present in the text. Do not invent numbers. Prefer currency symbols/codes in the document (₹/INR, $/USD, etc.).
 
 Document text:
@@ -78,37 +78,85 @@ Document text:
 """
     llm_data = await _llm_extract(prompt) or {}
     merged = {**llm_data, **{k: v for k, v in regex_data.items() if v is not None}}
-    if not merged.get("flow_direction"):
-        merged["flow_direction"] = _infer_invoice_direction(text, merged)
+    merged["flow_direction"] = resolve_invoice_direction(text, merged)
     invoice = InvoiceData.model_validate(merged)
     confidence = {k: 0.85 if v is not None else 0.0 for k, v in invoice.model_dump().items()}
     return invoice, confidence
 
 
-def _infer_invoice_direction(text: str, data: dict[str, Any]) -> str:
-    """Heuristic when LLM omits flow_direction."""
+def _direction_score(text: str, data: dict[str, Any]) -> tuple[int, int]:
+    """Return (payable_score, receivable_score) from document cues."""
     lower = text.lower()
-    receivable_signals = (
-        "invoice to",
-        "bill to customer",
-        "amount receivable",
-        "payment due from",
-        "please remit payment to us",
-    )
+    payable = 0
+    receivable = 0
+
     payable_signals = (
-        "amount due",
-        "pay to",
-        "remit to",
-        "vendor invoice",
-        "supplier invoice",
-        "make payment to",
+        ("remit payment to", 3),
+        ("remit to", 3),
+        ("make payment to", 3),
+        ("pay to the order", 3),
+        ("supplier invoice", 3),
+        ("vendor invoice", 3),
+        ("amount payable", 2),
+        ("please pay", 1),
+        ("payment instructions", 1),
+        ("wire to", 2),
+        ("bank details for payment", 2),
     )
-    if any(s in lower for s in receivable_signals):
-        return "receivable"
-    if any(s in lower for s in payable_signals):
+    receivable_signals = (
+        ("payment due from", 3),
+        ("amount receivable", 3),
+        ("please remit payment to us", 3),
+        ("kindly pay us", 3),
+        ("invoice issued to", 3),
+        ("bill to customer", 2),
+        ("customer invoice", 3),
+        ("sales invoice", 3),
+        ("receivable", 2),
+    )
+
+    for phrase, weight in payable_signals:
+        if phrase in lower:
+            payable += weight
+    for phrase, weight in receivable_signals:
+        if phrase in lower:
+            receivable += weight
+
+    # "Amount due" alone is weak — common on both sides
+    if "amount due" in lower and receivable == 0:
+        payable += 1
+
+    vendor = str(data.get("vendor_name") or "").lower()
+    bill_to = str(data.get("bill_to") or "").lower()
+    if vendor and bill_to and vendor != bill_to:
+        # If bill_to looks like a person/company being billed and vendor is different,
+        # still ambiguous; slight payable bias for vendor bills.
+        payable += 1
+
+    return payable, receivable
+
+
+def resolve_invoice_direction(text: str, data: dict[str, Any]) -> str:
+    """
+    Decide payable vs receivable using heuristics first; LLM only as tie-breaker.
+    Default: payable (outflow) — safer for SMB bill uploads.
+    """
+    payable, receivable = _direction_score(text, data)
+    llm_dir = str(data.get("flow_direction") or "").strip().lower()
+
+    if payable >= receivable + 2:
         return "payable"
-    # Default: vendor bills are the common case for SMBs uploading docs
+    if receivable >= payable + 2:
+        return "receivable"
+    if llm_dir in ("payable", "receivable") and abs(payable - receivable) <= 1:
+        return llm_dir
+    if receivable > payable:
+        return "receivable"
     return "payable"
+
+
+def _infer_invoice_direction(text: str, data: dict[str, Any]) -> str:
+    return resolve_invoice_direction(text, data)
 
 
 async def extract_resume(text: str) -> tuple[ResumeData, dict[str, float]]:
@@ -193,11 +241,15 @@ Return JSON only with this structure:
   "opening_balance": number or null,
   "closing_balance": number or null,
   "transactions": [
-    {{"transaction_date": "YYYY-MM-DD", "description": string, "amount": number or null, "debit": number or null, "credit": number or null, "balance": number or null}}
+    {{"transaction_date": "YYYY-MM-DD", "description": string, "amount": null, "debit": number or null, "credit": number or null, "balance": number or null}}
   ]
 }}
-For each transaction: use amount when present; otherwise set debit OR credit (not both).
-Positive amount / credit = deposit; negative amount / debit = withdrawal.
+CRITICAL signing rules for cash flow:
+- Prefer Debit and Credit columns when present. Put values in debit OR credit (not both), leave amount null.
+- Debit = money OUT (withdrawal) — later treated as negative / outflow
+- Credit = money IN (deposit) — later treated as positive / inflow
+- Never put a debit amount in the credit field or vice versa.
+- If only a single signed amount column exists, set amount (positive=in, negative=out) and leave debit/credit null.
 Use null for missing numeric fields — never use empty strings.
 Amounts may use commas (e.g. 45,000.00) or INR prefix. Tables may use | or tab-separated columns.
 Use only values present in the text. Do not invent numbers.
