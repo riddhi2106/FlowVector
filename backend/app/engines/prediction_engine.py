@@ -220,8 +220,13 @@ def generate_insights(
     monthly_forecast: dict[str, Any],
     data_quality: dict[str, Any],
     recurring: list[dict],
+    *,
+    currency: str = "USD",
 ) -> list[dict[str, str]]:
+    from app.core.money_format import format_money
+
     insights: list[dict[str, str]] = []
+    money = lambda n: format_money(n, currency)
 
     if data_quality["level"] == "insufficient":
         insights.append({
@@ -237,7 +242,10 @@ def generate_insights(
             insights.append({
                 "type": "critical",
                 "title": "Low runway",
-                "message": f"At current burn (~${metrics.get('burn_rate_monthly', 0):,.0f}/mo), cash lasts about {days} days.",
+                "message": (
+                    f"At current burn (~{money(metrics.get('burn_rate_monthly', 0))}/mo), "
+                    f"cash lasts about {days} days."
+                ),
             })
         elif days < 180:
             insights.append({
@@ -271,7 +279,9 @@ def generate_insights(
             insights.append({
                 "type": "warning",
                 "title": "Declining cash flow trend",
-                "message": f"3-month outlook (${third['projected_net']:,.0f} net) is below recent average.",
+                "message": (
+                    f"3-month outlook ({money(third['projected_net'])} net) is below recent average."
+                ),
             })
 
     if recurring:
@@ -279,14 +289,17 @@ def generate_insights(
         insights.append({
             "type": "info",
             "title": "Largest recurring cost",
-            "message": f"{top['merchant']} ~${top['avg_amount']:,.0f} every {int(top['frequency_days'])} days.",
+            "message": (
+                f"{top['merchant']} ~{money(top['avg_amount'])} every "
+                f"{int(top['frequency_days'])} days."
+            ),
         })
 
     if metrics.get("avg_monthly_net", 0) > 0:
         insights.append({
             "type": "positive",
             "title": "Positive monthly trend",
-            "message": f"Average monthly net cash flow: ${metrics['avg_monthly_net']:,.0f}.",
+            "message": f"Average monthly net cash flow: {money(metrics['avg_monthly_net'])}.",
         })
 
     return insights[:6]
@@ -298,6 +311,7 @@ def run_prediction_analysis(
     cash_anchor: float | None,
     has_bank_statement: bool,
     bank_balance_available: bool,
+    currency: str = "USD",
 ) -> dict[str, Any]:
     df = _to_dataframe(transactions)
     months = _months_span(df)
@@ -320,7 +334,9 @@ def run_prediction_analysis(
     anomalies = detect_anomalies(df) if len(df) >= 10 else []
     recurring = detect_recurring_expenses(df)
 
-    insights = generate_insights(metrics, monthly_forecast, data_quality, recurring)
+    insights = generate_insights(
+        metrics, monthly_forecast, data_quality, recurring, currency=currency
+    )
 
     return {
         "model_version": PREDICTION_MODEL_VERSION,

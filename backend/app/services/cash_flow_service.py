@@ -29,23 +29,27 @@ async def _generate_narrative(
     monthly_forecast: dict,
     currency: str = "USD",
 ) -> str | None:
+    from app.core.money_format import format_money
+
+    money = lambda n: format_money(n, currency)
     preds = monthly_forecast.get("predictions") or []
     pred_summary = [
-        f"{p['month']}: net {currency} {p['projected_net']:,.0f}, balance {currency} {p['projected_balance']:,.0f}"
+        f"{p['month']}: net {money(p['projected_net'])}, balance {money(p['projected_balance'])}"
         for p in preds[:3]
     ]
 
     prompt = f"""You are a financial analyst advising a small business owner.
 Summarize the cash-flow outlook in 3-5 bullet points. Be direct and actionable.
-Use ONLY the numbers provided — do not invent figures. Report all amounts in {currency} (do not convert currencies).
+Use ONLY the numbers provided — do not invent figures.
+Report all amounts exactly as given in {currency}. For INR use lakhs/crores wording if amounts are large; for USD use millions/billions. Do not convert currencies.
 
 Documents analyzed: {documents_processed}
 Cash events: {event_count}
 Data quality: {data_quality.get('level')} (score {data_quality.get('score')}/100)
-Cash position: {currency} {metrics.get('cash_position', 0):,.0f} ({metrics.get('cash_position_source', 'unknown')})
-Monthly burn: {currency} {metrics.get('burn_rate_monthly', 0):,.0f}
+Cash position: {money(metrics.get('cash_position', 0))} ({metrics.get('cash_position_source', 'unknown')})
+Monthly burn: {money(metrics.get('burn_rate_monthly', 0))}
 Runway: {metrics.get('runway_months') or 'N/A'} months
-Avg monthly net: {currency} {metrics.get('avg_monthly_net', 0):,.0f}
+Avg monthly net: {money(metrics.get('avg_monthly_net', 0))}
 
 Key insights:
 {chr(10).join(f"- {i['title']}: {i['message']}" for i in insights[:4])}
@@ -96,6 +100,7 @@ async def run_cash_flow_analysis(project_id: UUID) -> CashFlowAnalysisResponse:
             cash_anchor=cash_anchor,
             has_bank_statement=has_bank,
             bank_balance_available=bank_balance_available,
+            currency=currency,
         )
         metrics = prediction["metrics"]
         monthly_forecast = prediction["monthly_forecast"]
