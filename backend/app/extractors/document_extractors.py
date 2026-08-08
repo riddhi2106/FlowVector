@@ -9,11 +9,15 @@ from app.models.extraction_schemas import (
     InvoiceData,
     ReceiptData,
     ResumeData,
+    sanitize_llm_payload,
 )
 
 
 async def _llm_extract(prompt: str) -> dict[str, Any] | None:
-    return await generate_json(prompt)
+    raw = await generate_json(prompt)
+    if not raw:
+        return None
+    return sanitize_llm_payload(raw)
 
 
 def _regex_invoice_fields(text: str) -> dict[str, Any]:
@@ -149,17 +153,23 @@ Return JSON only with this structure:
   "opening_balance": number or null,
   "closing_balance": number or null,
   "transactions": [
-    {{"transaction_date": "YYYY-MM-DD", "description": string, "amount": number, "balance": number or null}}
+    {{"transaction_date": "YYYY-MM-DD", "description": string, "amount": number or null, "debit": number or null, "credit": number or null, "balance": number or null}}
   ]
 }}
-For each transaction: positive amount = deposit/credit, negative amount = withdrawal/debit.
+For each transaction: use amount when present; otherwise set debit OR credit (not both).
+Positive amount / credit = deposit; negative amount / debit = withdrawal.
+Use null for missing numeric fields — never use empty strings.
+Amounts may use commas (e.g. 45,000.00) or INR prefix. Tables may use | or tab-separated columns.
 Use only values present in the text. Do not invent numbers.
 
 Document text:
 {text[:12000]}
 """
     llm_data = await _llm_extract(prompt) or {}
-    statement = BankStatementData.model_validate(llm_data)
+    try:
+        statement = BankStatementData.model_validate(llm_data)
+    except Exception as exc:
+        raise ValueError(f"Bank statement parsing failed: {exc}") from exc
     confidence = {k: 0.8 if v else 0.0 for k, v in statement.model_dump().items()}
     return statement, confidence
 

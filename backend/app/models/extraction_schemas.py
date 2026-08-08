@@ -3,7 +3,45 @@ from enum import Enum
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+
+def coerce_float(value: Any) -> float | None:
+    """Parse LLM/OCR numeric strings; empty or junk → None."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        text = (
+            value.replace(",", "")
+            .replace("₹", "")
+            .replace("INR", "")
+            .replace("$", "")
+            .strip()
+        )
+        if not text or text in ("-", "—", "–", "N/A", "n/a", "null", "None"):
+            return None
+        try:
+            return float(text)
+        except ValueError:
+            return None
+    return None
+
+
+def sanitize_llm_payload(obj: Any) -> Any:
+    """Normalize LLM JSON: blank strings → None (avoids float('') validation errors)."""
+    if isinstance(obj, dict):
+        return {key: sanitize_llm_payload(value) for key, value in obj.items()}
+    if isinstance(obj, list):
+        return [sanitize_llm_payload(item) for item in obj]
+    if isinstance(obj, str):
+        stripped = obj.strip()
+        if not stripped or stripped.lower() in ("null", "none", "n/a", "-"):
+            return None
+    return obj
 
 
 class DocumentType(str, Enum):
@@ -26,10 +64,15 @@ class ExtractionRunStatus(str, Enum):
 
 
 class InvoiceLineItem(BaseModel):
-    description: str
+    description: str = ""
     quantity: float | None = None
     unit_price: float | None = None
-    amount: float
+    amount: float | None = None
+
+    @field_validator("quantity", "unit_price", "amount", mode="before")
+    @classmethod
+    def _coerce_numeric(cls, value: Any) -> float | None:
+        return coerce_float(value)
 
 
 class InvoiceData(BaseModel):
@@ -43,6 +86,26 @@ class InvoiceData(BaseModel):
     total: float | None = None
     bill_to: str | None = None
     line_items: list[InvoiceLineItem] = Field(default_factory=list)
+
+    @field_validator("subtotal", "tax", "total", mode="before")
+    @classmethod
+    def _coerce_numeric(cls, value: Any) -> float | None:
+        return coerce_float(value)
+
+    @field_validator("line_items", mode="before")
+    @classmethod
+    def _filter_line_items(cls, value: Any) -> list[Any]:
+        if not isinstance(value, list):
+            return []
+        kept: list[Any] = []
+        for item in value:
+            if not isinstance(item, dict):
+                continue
+            try:
+                kept.append(InvoiceLineItem.model_validate(item).model_dump(mode="json"))
+            except Exception:
+                continue
+        return kept
 
 
 class ResumeExperience(BaseModel):
@@ -86,8 +149,13 @@ class ContractData(BaseModel):
 
 
 class ReceiptLineItem(BaseModel):
-    description: str
+    description: str = ""
     amount: float | None = None
+
+    @field_validator("amount", mode="before")
+    @classmethod
+    def _coerce_amount(cls, value: Any) -> float | None:
+        return coerce_float(value)
 
 
 class ReceiptData(BaseModel):
@@ -99,12 +167,38 @@ class ReceiptData(BaseModel):
     payment_method: str | None = None
     line_items: list[ReceiptLineItem] = Field(default_factory=list)
 
+    @field_validator("subtotal", "tax", "total", mode="before")
+    @classmethod
+    def _coerce_numeric(cls, value: Any) -> float | None:
+        return coerce_float(value)
+
 
 class BankTransaction(BaseModel):
     transaction_date: date | None = None
-    description: str
-    amount: float
+    description: str = ""
+    amount: float | None = None
+    debit: float | None = None
+    credit: float | None = None
     balance: float | None = None
+
+    @field_validator("amount", "debit", "credit", "balance", mode="before")
+    @classmethod
+    def _coerce_numeric(cls, value: Any) -> float | None:
+        return coerce_float(value)
+
+    @model_validator(mode="after")
+    def _resolve_amount(self) -> "BankTransaction":
+        amount = self.amount
+        if amount is None and self.debit is not None:
+            amount = -abs(self.debit)
+        elif amount is None and self.credit is not None:
+            amount = abs(self.credit)
+        if amount is None:
+            raise ValueError("transaction amount is required")
+        self.amount = amount
+        if not self.description:
+            self.description = "Bank transaction"
+        return self
 
 
 class BankStatementData(BaseModel):
@@ -115,6 +209,28 @@ class BankStatementData(BaseModel):
     opening_balance: float | None = None
     closing_balance: float | None = None
     transactions: list[BankTransaction] = Field(default_factory=list)
+
+    @field_validator("opening_balance", "closing_balance", mode="before")
+    @classmethod
+    def _coerce_balance(cls, value: Any) -> float | None:
+        return coerce_float(value)
+
+    @field_validator("transactions", mode="before")
+    @classmethod
+    def _coerce_transactions(cls, value: Any) -> list[Any]:
+        if not value:
+            return []
+        if not isinstance(value, list):
+            return []
+        kept: list[Any] = []
+        for item in value:
+            if not isinstance(item, dict):
+                continue
+            try:
+                kept.append(BankTransaction.model_validate(item).model_dump(mode="json"))
+            except Exception:
+                continue
+        return kept
 
 
 class CashFlowEvent(BaseModel):

@@ -11,6 +11,7 @@ supabase>=2.9.0
 python-dotenv>=1.0.0
 enkryptai-sdk>=0.1.0
 pdfplumber>=0.11.0
+pypdfium2>=4.30.0
 pillow>=10.0.0
 pytesseract>=0.3.10
 plaid-python>=27.0.0
