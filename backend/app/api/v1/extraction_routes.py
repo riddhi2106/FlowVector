@@ -22,6 +22,8 @@ from app.models.project_schemas import ProjectCreate, ProjectListResponse, Proje
 from app.services.cash_flow_service import run_cash_flow_analysis
 from app.services.extraction_export import export_as_csv, export_as_json
 from app.services.extraction_pipeline import (
+    clear_project_history,
+    delete_run,
     get_dashboard_summary,
     get_run_detail,
     list_run_history,
@@ -126,12 +128,25 @@ async def list_extractions(
     return list_run_history(limit=limit, project_id=_parse_project_id(project_id))
 
 
+@router.delete("/extractions")
+async def clear_extractions(project_id: str = Query(...)) -> dict:
+    deleted = clear_project_history(_parse_project_id(project_id))
+    return {"deleted": deleted}
+
+
 @router.get("/extractions/{run_id}", response_model=ExtractionRunDetail)
 async def get_extraction(run_id: str) -> ExtractionRunDetail:
     detail = get_run_detail(UUID(run_id))
     if not detail:
         raise HTTPException(status_code=404, detail="Extraction run not found.")
     return detail
+
+
+@router.delete("/extractions/{run_id}")
+async def delete_extraction(run_id: str) -> dict:
+    if not delete_run(UUID(run_id)):
+        raise HTTPException(status_code=404, detail="Extraction run not found.")
+    return {"deleted": True, "run_id": run_id}
 
 
 @router.get("/extractions/{run_id}/export")

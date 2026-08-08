@@ -81,3 +81,13 @@ def list_extraction_runs(
     ]
     tenant_runs.sort(key=lambda r: r.started_at, reverse=True)
     return tenant_runs[:limit]
+
+
+def delete_extraction_run(run_id: UUID) -> LocalExtractionRun | None:
+    runs: dict = _store["extraction_runs"]  # type: ignore[assignment]
+    return runs.pop(str(run_id), None)
+
+
+def delete_document(document_id: UUID) -> LocalDocument | None:
+    documents: dict = _store["documents"]  # type: ignore[assignment]
+    return documents.pop(str(document_id), None)

@@ -1,6 +1,9 @@
 """Aggregate extracted documents into cash-flow analysis."""
 
 from collections import Counter
+import asyncio
+import re
+import time
 from uuid import UUID
 
 from app.core.auth import get_tenant_id
@@ -18,6 +21,68 @@ from app.services.cash_flow_normalizer import (
 from app.services.extraction_store import list_extraction_runs
 from app.services.project_service import require_project
 
+# Models sometimes regurgitate prompt scaffolding instead of writing the summary.
+_INSTRUCTION_ECHO = re.compile(
+    r"(?im)^\s*(?:\*|-|\d+[.)])?\s*"
+    r"(?:role|audience|task|format|tone|constraints?|capacity\s*&\s*role)\s*:"
+)
+
+# project_id -> (fingerprint, expires_at, response)
+_analysis_cache: dict[str, tuple[str, float, CashFlowAnalysisResponse]] = {}
+_CACHE_TTL_SEC = 45.0
+_NARRATIVE_TIMEOUT_SEC = 8.0
+
+
+def _is_instruction_echo(text: str) -> bool:
+    hits = _INSTRUCTION_ECHO.findall(text)
+    return len(hits) >= 2
+
+
+def _runs_fingerprint(runs) -> str:
+    parts = []
+    for run in runs:
+        completed = run.completed_at.isoformat() if run.completed_at else ""
+        parts.append(f"{run.id}:{run.status}:{completed}")
+    return "|".join(parts) if parts else "empty"
+
+def _fallback_narrative(
+    *,
+    documents_processed: int,
+    event_count: int,
+    metrics: dict,
+    data_quality: dict,
+    insights: list[dict],
+    monthly_forecast: dict,
+    currency: str,
+) -> str:
+    from app.core.money_format import format_money
+
+    money = lambda n: format_money(n, currency)
+    runway = metrics.get("runway_months")
+    runway_txt = f"{runway} months" if runway is not None else "N/A"
+    bullets = [
+        f"Cash position is {money(metrics.get('cash_position', 0))} "
+        f"({metrics.get('cash_position_source', 'unknown')}) across "
+        f"{documents_processed} documents and {event_count} cash events.",
+        f"Monthly burn is {money(metrics.get('burn_rate_monthly', 0))}; "
+        f"avg monthly net is {money(metrics.get('avg_monthly_net', 0))}; "
+        f"runway is {runway_txt}.",
+        f"Data quality is {data_quality.get('level')} "
+        f"(score {data_quality.get('score')}/100).",
+    ]
+    for insight in insights[:2]:
+        msg = insight.get("message") or insight.get("title")
+        if msg:
+            bullets.append(str(msg))
+    preds = (monthly_forecast.get("predictions") or [])[:1]
+    if preds:
+        p = preds[0]
+        bullets.append(
+            f"Next month ({p['month']}): projected net {money(p['projected_net'])}, "
+            f"balance {money(p['projected_balance'])}."
+        )
+    return "\n".join(f"• {b}" for b in bullets[:5])
+
 
 async def _generate_narrative(
     *,
@@ -29,6 +94,19 @@ async def _generate_narrative(
     monthly_forecast: dict,
     currency: str = "USD",
 ) -> str | None:
+    fallback = _fallback_narrative(
+        documents_processed=documents_processed,
+        event_count=event_count,
+        metrics=metrics,
+        data_quality=data_quality,
+        insights=insights,
+        monthly_forecast=monthly_forecast,
+        currency=currency,
+    )
+    # Skip LLM when there's little to summarize — fallback is instant and accurate.
+    if event_count == 0 or (data_quality.get("level") == "insufficient" and documents_processed == 0):
+        return fallback
+
     from app.core.money_format import format_money
 
     money = lambda n: format_money(n, currency)
@@ -37,35 +115,49 @@ async def _generate_narrative(
         f"{p['month']}: net {money(p['projected_net'])}, balance {money(p['projected_balance'])}"
         for p in preds[:3]
     ]
+    insight_lines = "\n".join(f"- {i['title']}: {i['message']}" for i in insights[:4])
+    forecast_lines = "\n".join(f"- {line}" for line in pred_summary) or "- Not enough history yet"
 
-    prompt = f"""You are a financial analyst advising a small business owner.
-Summarize the cash-flow outlook in 3-5 bullet points. Be direct and actionable.
-Use ONLY the numbers provided — do not invent figures.
-Report all amounts exactly as given in {currency}. For INR use lakhs/crores wording if amounts are large; for USD use millions/billions. Do not convert currencies.
-
-Documents analyzed: {documents_processed}
-Cash events: {event_count}
-Data quality: {data_quality.get('level')} (score {data_quality.get('score')}/100)
-Cash position: {money(metrics.get('cash_position', 0))} ({metrics.get('cash_position_source', 'unknown')})
-Monthly burn: {money(metrics.get('burn_rate_monthly', 0))}
-Runway: {metrics.get('runway_months') or 'N/A'} months
-Avg monthly net: {money(metrics.get('avg_monthly_net', 0))}
-
+    prompt = f"""Cash-flow facts ({currency} — do not convert):
+- Documents analyzed: {documents_processed}
+- Cash events: {event_count}
+- Data quality: {data_quality.get('level')} (score {data_quality.get('score')}/100)
+- Cash position: {money(metrics.get('cash_position', 0))} ({metrics.get('cash_position_source', 'unknown')})
+- Monthly burn: {money(metrics.get('burn_rate_monthly', 0))}
+- Runway: {metrics.get('runway_months') or 'N/A'} months
+- Avg monthly net: {money(metrics.get('avg_monthly_net', 0))}
 Key insights:
-{chr(10).join(f"- {i['title']}: {i['message']}" for i in insights[:4])}
-
+{insight_lines or '- None'}
 3-month forecast:
-{chr(10).join(f"- {line}" for line in pred_summary) or "Not enough history yet"}
+{forecast_lines}
 
-Write a plain-language summary for the business owner:"""
+Write 3-5 plain-language bullet points for a small business owner about this cash-flow outlook.
+Rules: use only the numbers above; keep amounts in {currency} (lakhs/crores for large INR); be direct and actionable.
+Output ONLY the bullet points — no Role, Audience, Task, Format, Tone, Constraints, or other headings."""
 
-    return await generate_text(prompt)
+    try:
+        text = await asyncio.wait_for(
+            generate_text(prompt, max_output_tokens=512),
+            timeout=_NARRATIVE_TIMEOUT_SEC,
+        )
+    except (asyncio.TimeoutError, Exception):
+        return fallback
+
+    if not text or _is_instruction_echo(text):
+        return fallback
+    return text
 
 
 async def run_cash_flow_analysis(project_id: UUID) -> CashFlowAnalysisResponse:
     project = require_project(project_id)
     tenant_id = get_tenant_id()
     runs = list_extraction_runs(tenant_id, limit=200, project_id=project_id)
+    fingerprint = _runs_fingerprint(runs)
+    cache_key = str(project_id)
+    cached = _analysis_cache.get(cache_key)
+    if cached and cached[0] == fingerprint and cached[1] > time.monotonic():
+        return cached[2]
+
     currency = resolve_display_currency(runs, getattr(project, "currency", "USD"))
 
     all_events: list[CashFlowEvent] = []
@@ -168,7 +260,7 @@ async def run_cash_flow_analysis(project_id: UUID) -> CashFlowAnalysisResponse:
         currency=currency,
     )
 
-    return CashFlowAnalysisResponse(
+    response = CashFlowAnalysisResponse(
         project_id=project_id,
         currency=currency,
         metrics=metrics,
@@ -186,3 +278,5 @@ async def run_cash_flow_analysis(project_id: UUID) -> CashFlowAnalysisResponse:
         by_document_type=dict(by_type),
         narrative=narrative,
     )
+    _analysis_cache[cache_key] = (fingerprint, time.monotonic() + _CACHE_TTL_SEC, response)
+    return response

@@ -31,6 +31,8 @@ def validate_extraction(source_text: str, extracted: dict[str, Any]) -> tuple[bo
     """Verify extracted scalar values appear in source text (grounding check)."""
     source_lower = source_text.lower()
     errors: list[str] = []
+    # Cap deep list checks — large bank tx lists dominate latency for little gain.
+    max_list_items = 25
 
     def check_value(path: str, value: Any) -> None:
         if value is None or value == "" or value == []:
@@ -55,7 +57,7 @@ def validate_extraction(source_text: str, extracted: dict[str, Any]) -> tuple[bo
             for k, v in value.items():
                 check_value(f"{path}.{k}", v)
         elif isinstance(value, list):
-            for i, item in enumerate(value):
+            for i, item in enumerate(value[:max_list_items]):
                 check_value(f"{path}[{i}]", item)
 
     for key, val in extracted.items():

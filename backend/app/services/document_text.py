@@ -19,7 +19,12 @@ SUPPORTED_MIME_TYPES = {
 
 # Minimum quality score before we re-OCR a PDF page (0–1).
 _OCR_QUALITY_THRESHOLD = 0.42
-_PDF_RENDER_DPI = 300
+# Stop trying alternate OCR modes once quality clears this.
+_OCR_GOOD_ENOUGH = 0.55
+# 200dpi is ~2× faster than 300 and still readable for statements.
+_PDF_RENDER_DPI = 200
+# LLM prompts only use the first ~12k chars — stop extracting past this.
+_TEXT_CHAR_BUDGET = 14_000
 
 
 def guess_mime(filename: str, content_type: str | None) -> str:
@@ -59,8 +64,9 @@ def _preprocess_image_for_ocr(image: "Image.Image") -> "Image.Image":
 
     width, height = gray.size
     min_dim = min(width, height)
-    if min_dim < 1800:
-        scale = 1800 / min_dim
+    # Upscale only when very small — large scans are already slow enough.
+    if min_dim < 1200:
+        scale = 1200 / min_dim
         gray = gray.resize(
             (int(width * scale), int(height * scale)),
             Image.Resampling.LANCZOS,
@@ -85,6 +91,8 @@ def _ocr_image(image: "Image.Image") -> str:
         if score > best_score:
             best_score = score
             best = raw
+        if best_score >= _OCR_GOOD_ENOUGH:
+            break
     return best.strip()
 
 
@@ -196,10 +204,15 @@ def extract_text_from_pdf(content: bytes) -> tuple[str, int]:
     page_parts: list[str] = []
     with pdfplumber.open(io.BytesIO(content)) as pdf:
         page_count = len(pdf.pages)
+        total_chars = 0
         for index, page in enumerate(pdf.pages):
             page_text = _extract_pdf_page_text(page, index)
             if page_text:
                 page_parts.append(f"--- Page {index + 1} ---\n{page_text}")
+                total_chars += len(page_text)
+            # LLM only sees ~12k chars — skip remaining pages once we have enough.
+            if total_chars >= _TEXT_CHAR_BUDGET:
+                break
 
     combined = "\n\n".join(page_parts)
     return sanitize_text(combined) or "", page_count

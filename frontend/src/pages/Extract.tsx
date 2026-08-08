@@ -74,36 +74,47 @@ export default function Extract() {
     setResults([]);
     setProgress({ done: 0, total: files.length });
 
-    const outcomes: UploadResult[] = [];
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      setStatus(`Extracting ${i + 1}/${files.length}: ${file.name}`);
-      try {
-        const result = await uploadDocument(
-          file,
-          activeProject.project_id,
-          docType || undefined,
-        );
-        outcomes.push({
-          filename: file.name,
-          ok: Boolean(result.extraction_run_id),
-          runId: result.extraction_run_id ?? undefined,
-          message: result.message,
-        });
-      } catch (e) {
-        outcomes.push({
-          filename: file.name,
-          ok: false,
-          message: e instanceof Error ? e.message : "Extraction failed",
-        });
+    const outcomes: UploadResult[] = new Array(files.length);
+    let completed = 0;
+    const concurrency = Math.min(3, files.length);
+    let nextIndex = 0;
+
+    async function worker() {
+      while (true) {
+        const i = nextIndex++;
+        if (i >= files.length) return;
+        const file = files[i];
+        setStatus(`Extracting ${completed + 1}/${files.length}… (${file.name})`);
+        try {
+          const result = await uploadDocument(
+            file,
+            activeProject!.project_id,
+            docType || undefined,
+          );
+          outcomes[i] = {
+            filename: file.name,
+            ok: Boolean(result.extraction_run_id),
+            runId: result.extraction_run_id ?? undefined,
+            message: result.message,
+          };
+        } catch (e) {
+          outcomes[i] = {
+            filename: file.name,
+            ok: false,
+            message: e instanceof Error ? e.message : "Extraction failed",
+          };
+        }
+        completed += 1;
+        setProgress({ done: completed, total: files.length });
+        setResults(outcomes.filter(Boolean));
       }
-      setProgress({ done: i + 1, total: files.length });
-      setResults([...outcomes]);
     }
 
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
+
     setStep("done");
-    const firstOk = outcomes.find((r) => r.ok && r.runId);
-    if (firstOk?.runId && outcomes.every((r) => r.ok)) {
+    const firstOk = outcomes.find((r) => r?.ok && r.runId);
+    if (firstOk?.runId && outcomes.every((r) => r?.ok)) {
       setStatus("All extractions complete!");
       setTimeout(() => navigate(`/extractions/${firstOk.runId}`), 900);
     } else if (firstOk?.runId) {

@@ -10,6 +10,8 @@ from app.models.extraction_schemas import DocumentType, ExtractionRunStatus, coe
 from app.services.extraction_local_store import (
     LocalDocument,
     LocalExtractionRun,
+    delete_document as local_delete_document,
+    delete_extraction_run as local_delete_extraction_run,
     get_document as local_get_document,
     get_extraction_run as local_get_extraction_run,
     list_extraction_runs as local_list_extraction_runs,
@@ -203,3 +205,61 @@ def list_extraction_runs(
         result = query.execute()
         return [_row_to_extraction_run(row) for row in supabase_rows(result)]
     return local_list_extraction_runs(tenant_id, limit, project_id)
+
+
+def delete_extraction_run_and_document(run_id: UUID) -> bool:
+    """Delete an extraction run and its source document (tenant-scoped)."""
+    tenant_id = get_tenant_id()
+    run = get_extraction_run(run_id)
+    if not run or run.tenant_id != tenant_id:
+        return False
+
+    document_id = run.document_id
+    doc = get_document(document_id)
+
+    client = get_supabase_client()
+    if client:
+        client.table("extraction_runs").delete().eq("id", str(run_id)).eq(
+            "tenant_id", str(tenant_id)
+        ).execute()
+
+        # Only delete the document if no other extraction runs reference it
+        other = (
+            client.table("extraction_runs")
+            .select("id")
+            .eq("document_id", str(document_id))
+            .eq("tenant_id", str(tenant_id))
+            .limit(1)
+            .execute()
+        )
+        if not supabase_rows(other):
+            if doc and doc.storage_path:
+                try:
+                    client.storage.from_(settings.supabase_storage_bucket).remove([doc.storage_path])
+                except Exception:
+                    pass
+            client.table("documents").delete().eq("id", str(document_id)).eq(
+                "tenant_id", str(tenant_id)
+            ).execute()
+
+    local_delete_extraction_run(run_id)
+    # Local: remove document if no other local runs reference it
+    remaining = [
+        r
+        for r in local_list_extraction_runs(tenant_id, limit=500)
+        if r.document_id == document_id
+    ]
+    if not remaining:
+        local_delete_document(document_id)
+    return True
+
+
+def delete_project_extractions(project_id: UUID) -> int:
+    """Delete all extraction runs (and orphaned documents) for a project. Returns count deleted."""
+    tenant_id = get_tenant_id()
+    runs = list_extraction_runs(tenant_id, limit=500, project_id=project_id)
+    deleted = 0
+    for run in runs:
+        if delete_extraction_run_and_document(run.id):
+            deleted += 1
+    return deleted

@@ -270,6 +270,22 @@ export async function fetchExtractions(projectId: string, limit = 50): Promise<E
   return body.runs;
 }
 
+export async function deleteExtraction(runId: string): Promise<void> {
+  const res = await fetch(apiUrl(`/api/v1/extractions/${runId}`), {
+    method: "DELETE",
+    headers: await authHeaders(),
+  });
+  await handleResponse(res);
+}
+
+export async function clearProjectExtractions(projectId: string): Promise<{ deleted: number }> {
+  const res = await fetch(
+    apiUrl(`/api/v1/extractions?project_id=${encodeURIComponent(projectId)}`),
+    { method: "DELETE", headers: await authHeaders() },
+  );
+  return handleResponse<{ deleted: number }>(res);
+}
+
 export async function fetchDashboardSummary(projectId: string): Promise<ExtractionDashboardSummary> {
   const res = await fetch(
     apiUrl(`/api/v1/dashboard/summary?project_id=${encodeURIComponent(projectId)}`),

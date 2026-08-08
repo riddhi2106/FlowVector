@@ -1,5 +1,6 @@
 from datetime import datetime
 from uuid import UUID, uuid4
+import asyncio
 
 from fastapi import UploadFile
 
@@ -19,6 +20,8 @@ from app.services.document_classifier import classify_document
 from app.services.document_text import SUPPORTED_MIME_TYPES, extract_document_text, guess_mime
 from app.services.extraction_local_store import LocalDocument, LocalExtractionRun
 from app.services.extraction_store import (
+    delete_extraction_run_and_document,
+    delete_project_extractions,
     get_document,
     get_extraction_run,
     list_extraction_runs,
@@ -119,7 +122,8 @@ async def run_extraction_pipeline(
         if not content:
             raise ValueError("Document content not available for extraction.")
 
-        text, page_count = extract_document_text(content, doc.mime_type)
+        # OCR/PDF parsing is CPU-bound — keep the event loop free for parallel uploads.
+        text, page_count = await asyncio.to_thread(extract_document_text, content, doc.mime_type)
         doc.extracted_text = sanitize_text(text)
         doc.page_count = page_count
         persist_document(doc)
@@ -191,6 +195,15 @@ def list_run_history(limit: int = 50, project_id: UUID | None = None) -> Extract
     tenant_id = get_tenant_id()
     runs = list_extraction_runs(tenant_id, limit=limit, project_id=project_id)
     return ExtractionRunListResponse(runs=[_run_to_summary(r) for r in runs])
+
+
+def delete_run(run_id: UUID) -> bool:
+    return delete_extraction_run_and_document(run_id)
+
+
+def clear_project_history(project_id: UUID) -> int:
+    require_project(project_id)
+    return delete_project_extractions(project_id)
 
 
 def get_run_detail(run_id: UUID) -> ExtractionRunDetail | None:

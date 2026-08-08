@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
+  clearProjectExtractions,
+  deleteExtraction,
   downloadExtractionExport,
   fetchExtractions,
   type ExtractionRunSummary,
@@ -34,6 +36,8 @@ export default function History() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [clearing, setClearing] = useState(false);
 
   useEffect(() => {
     if (!activeProject) {
@@ -58,13 +62,63 @@ export default function History() {
     }
   }
 
+  async function handleDelete(run: ExtractionRunSummary) {
+    const label = run.filename ?? "this upload";
+    if (!window.confirm(`Remove “${label}”? This cannot be undone.`)) return;
+    setDeleting(run.run_id);
+    setError(null);
+    try {
+      await deleteExtraction(run.run_id);
+      setRuns((prev) => prev.filter((r) => r.run_id !== run.run_id));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Delete failed");
+    } finally {
+      setDeleting(null);
+    }
+  }
+
+  async function handleClearAll() {
+    if (!activeProject) return;
+    if (
+      !window.confirm(
+        `Remove all ${runs.length} upload${runs.length === 1 ? "" : "s"} from this project? This cannot be undone.`,
+      )
+    ) {
+      return;
+    }
+    setClearing(true);
+    setError(null);
+    try {
+      await clearProjectExtractions(activeProject.project_id);
+      setRuns([]);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Clear failed");
+    } finally {
+      setClearing(false);
+    }
+  }
+
   if (projectLoading || loading) return <p className="text-slate-400">Loading history…</p>;
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Extraction history</h1>
-        <p className="mt-1 text-sm text-slate-400">All document extractions for your account.</p>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Extraction history</h1>
+          <p className="mt-1 text-sm text-slate-400">
+            All document extractions for this project. Remove wrong uploads to start again.
+          </p>
+        </div>
+        {runs.length > 0 && (
+          <button
+            type="button"
+            disabled={clearing || !!deleting}
+            onClick={handleClearAll}
+            className="rounded-lg border border-red-900/60 bg-red-950/30 px-4 py-2 text-sm font-medium text-red-300 hover:bg-red-950/50 disabled:opacity-50"
+          >
+            {clearing ? "Clearing…" : "Clear all uploads"}
+          </button>
+        )}
       </div>
 
       {error && (
@@ -134,6 +188,14 @@ export default function History() {
                         className="rounded-lg px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-50"
                       >
                         JSON
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deleting === run.run_id || clearing}
+                        onClick={() => handleDelete(run)}
+                        className="rounded-lg px-3 py-1.5 text-xs font-medium text-red-300 hover:bg-red-950/40 disabled:opacity-50"
+                      >
+                        {deleting === run.run_id ? "Removing…" : "Remove"}
                       </button>
                     </div>
                   </td>
