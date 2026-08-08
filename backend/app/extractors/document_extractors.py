@@ -9,6 +9,7 @@ from app.models.extraction_schemas import (
     InvoiceData,
     ReceiptData,
     ResumeData,
+    coerce_float,
     sanitize_llm_payload,
 )
 
@@ -39,7 +40,12 @@ def _regex_invoice_fields(text: str) -> dict[str, Any]:
             match = re.search(pattern, text, re.IGNORECASE)
             if match:
                 value = match.group(1).replace(",", "")
-                data[field] = value if field == "invoice_number" else float(value)
+                if field == "invoice_number":
+                    data[field] = value
+                else:
+                    parsed = coerce_float(value)
+                    if parsed is not None:
+                        data[field] = parsed
                 break
     return data
 

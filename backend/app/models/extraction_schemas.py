@@ -44,6 +44,17 @@ def sanitize_llm_payload(obj: Any) -> Any:
     return obj
 
 
+class ExtractionModel(BaseModel):
+    """Base for LLM-parsed document schemas — sanitizes blank strings before validation."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _sanitize_llm_fields(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            return sanitize_llm_payload(data)
+        return data
+
+
 class DocumentType(str, Enum):
     INVOICE = "invoice"
     RESUME = "resume"
@@ -63,7 +74,7 @@ class ExtractionRunStatus(str, Enum):
     FAILED = "FAILED"
 
 
-class InvoiceLineItem(BaseModel):
+class InvoiceLineItem(ExtractionModel):
     description: str = ""
     quantity: float | None = None
     unit_price: float | None = None
@@ -75,7 +86,7 @@ class InvoiceLineItem(BaseModel):
         return coerce_float(value)
 
 
-class InvoiceData(BaseModel):
+class InvoiceData(ExtractionModel):
     vendor_name: str | None = None
     invoice_number: str | None = None
     invoice_date: date | None = None
@@ -148,7 +159,7 @@ class ContractData(BaseModel):
     key_clauses: list[str] = Field(default_factory=list)
 
 
-class ReceiptLineItem(BaseModel):
+class ReceiptLineItem(ExtractionModel):
     description: str = ""
     amount: float | None = None
 
@@ -158,7 +169,7 @@ class ReceiptLineItem(BaseModel):
         return coerce_float(value)
 
 
-class ReceiptData(BaseModel):
+class ReceiptData(ExtractionModel):
     merchant: str | None = None
     receipt_date: date | None = None
     subtotal: float | None = None
@@ -173,7 +184,7 @@ class ReceiptData(BaseModel):
         return coerce_float(value)
 
 
-class BankTransaction(BaseModel):
+class BankTransaction(ExtractionModel):
     transaction_date: date | None = None
     description: str = ""
     amount: float | None = None
@@ -201,7 +212,7 @@ class BankTransaction(BaseModel):
         return self
 
 
-class BankStatementData(BaseModel):
+class BankStatementData(ExtractionModel):
     account_name: str | None = None
     institution: str | None = None
     period_start: date | None = None

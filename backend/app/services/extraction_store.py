@@ -6,7 +6,7 @@ from uuid import UUID
 from app.core.config import settings
 from app.core.database import get_supabase_client, get_tenant_id, supabase_row, supabase_rows
 from app.core.sanitize import sanitize_for_postgres
-from app.models.extraction_schemas import DocumentType, ExtractionRunStatus
+from app.models.extraction_schemas import DocumentType, ExtractionRunStatus, coerce_float
 from app.services.extraction_local_store import (
     LocalDocument,
     LocalExtractionRun,
@@ -44,7 +44,7 @@ def _row_to_extraction_run(row: dict) -> LocalExtractionRun:
         status=ExtractionRunStatus(row["status"]),
         document_type=DocumentType(row["document_type"]) if row.get("document_type") else None,
         detected_type=DocumentType(row["detected_type"]) if row.get("detected_type") else None,
-        type_confidence=float(row["type_confidence"]) if row.get("type_confidence") is not None else None,
+        type_confidence=coerce_float(row.get("type_confidence")),
         schema_version=row.get("schema_version", "1.0.0"),
         extracted_data=row.get("extracted_data"),
         field_confidence=row.get("field_confidence"),
