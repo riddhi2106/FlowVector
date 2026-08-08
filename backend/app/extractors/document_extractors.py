@@ -59,23 +59,56 @@ Return JSON only with this structure:
   "invoice_number": string or null,
   "invoice_date": "YYYY-MM-DD" or null,
   "due_date": "YYYY-MM-DD" or null,
-  "currency": "USD",
+  "currency": "INR" or "USD" or other ISO 4217 code found in the document (never invent),
+  "flow_direction": "payable" or "receivable",
   "subtotal": number or null,
   "tax": number or null,
   "total": number or null,
   "bill_to": string or null,
   "line_items": [{{"description": string, "quantity": number or null, "unit_price": number or null, "amount": number}}]
 }}
-Use only values present in the text. Do not invent numbers.
+flow_direction rules:
+- "payable" = this is a bill/vendor invoice the business must pay (outflow)
+- "receivable" = this is an invoice the business issued to a customer (inflow)
+Infer from language: "Bill To" naming the business → usually payable; invoice from the business to a customer → receivable.
+Use only values present in the text. Do not invent numbers. Prefer currency symbols/codes in the document (₹/INR, $/USD, etc.).
 
 Document text:
 {text[:12000]}
 """
     llm_data = await _llm_extract(prompt) or {}
     merged = {**llm_data, **{k: v for k, v in regex_data.items() if v is not None}}
+    if not merged.get("flow_direction"):
+        merged["flow_direction"] = _infer_invoice_direction(text, merged)
     invoice = InvoiceData.model_validate(merged)
     confidence = {k: 0.85 if v is not None else 0.0 for k, v in invoice.model_dump().items()}
     return invoice, confidence
+
+
+def _infer_invoice_direction(text: str, data: dict[str, Any]) -> str:
+    """Heuristic when LLM omits flow_direction."""
+    lower = text.lower()
+    receivable_signals = (
+        "invoice to",
+        "bill to customer",
+        "amount receivable",
+        "payment due from",
+        "please remit payment to us",
+    )
+    payable_signals = (
+        "amount due",
+        "pay to",
+        "remit to",
+        "vendor invoice",
+        "supplier invoice",
+        "make payment to",
+    )
+    if any(s in lower for s in receivable_signals):
+        return "receivable"
+    if any(s in lower for s in payable_signals):
+        return "payable"
+    # Default: vendor bills are the common case for SMBs uploading docs
+    return "payable"
 
 
 async def extract_resume(text: str) -> tuple[ResumeData, dict[str, float]]:
@@ -154,6 +187,7 @@ Return JSON only with this structure:
 {{
   "account_name": string or null,
   "institution": string or null,
+  "currency": "INR" or "USD" or other ISO 4217 code found in the document,
   "period_start": "YYYY-MM-DD" or null,
   "period_end": "YYYY-MM-DD" or null,
   "opening_balance": number or null,

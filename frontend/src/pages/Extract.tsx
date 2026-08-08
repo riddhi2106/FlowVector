@@ -13,45 +13,104 @@ const DOCUMENT_TYPES: { value: DocumentType | ""; label: string }[] = [
 ];
 
 const ACCEPT = ".pdf,.png,.jpg,.jpeg,.webp,.tif,.tiff";
+const ALLOWED_EXT = new Set(["pdf", "png", "jpg", "jpeg", "webp", "tif", "tiff"]);
+
+function isAllowedFile(file: File): boolean {
+  const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+  return ALLOWED_EXT.has(ext);
+}
+
+type UploadResult = {
+  filename: string;
+  ok: boolean;
+  runId?: string;
+  message: string;
+};
 
 export default function Extract() {
   const navigate = useNavigate();
   const { activeProject } = useProject();
-  const [file, setFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
   const [docType, setDocType] = useState<DocumentType | "">("");
-  const [flowDirection, setFlowDirection] = useState<"payable" | "receivable" | "">("payable");
   const [step, setStep] = useState<"upload" | "running" | "done">("upload");
   const [status, setStatus] = useState("");
+  const [progress, setProgress] = useState({ done: 0, total: 0 });
+  const [results, setResults] = useState<UploadResult[]>([]);
   const [error, setError] = useState<string | null>(null);
 
-  const onDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    const f = e.dataTransfer.files[0];
-    if (f) setFile(f);
+  const addFiles = useCallback((incoming: FileList | File[]) => {
+    const next = Array.from(incoming).filter(isAllowedFile);
+    if (!next.length) return;
+    setFiles((prev) => {
+      const names = new Set(prev.map((f) => `${f.name}:${f.size}`));
+      const merged = [...prev];
+      for (const file of next) {
+        const key = `${file.name}:${file.size}`;
+        if (!names.has(key)) {
+          names.add(key);
+          merged.push(file);
+        }
+      }
+      return merged;
+    });
   }, []);
 
+  const onDrop = useCallback(
+    (e: React.DragEvent) => {
+      e.preventDefault();
+      if (e.dataTransfer.files?.length) addFiles(e.dataTransfer.files);
+    },
+    [addFiles],
+  );
+
+  function removeFile(index: number) {
+    setFiles((prev) => prev.filter((_, i) => i !== index));
+  }
+
   async function handleExtract() {
-    if (!file || !activeProject) return;
+    if (!files.length || !activeProject) return;
     setStep("running");
     setError(null);
-    setStatus("Uploading and extracting text…");
+    setResults([]);
+    setProgress({ done: 0, total: files.length });
 
-    try {
-      setStatus("Classifying document and extracting structured fields (may take up to 90s)…");
-      const result = await uploadDocument(
-        file,
-        activeProject.project_id,
-        docType || undefined,
-        docType === "invoice" ? flowDirection || "payable" : undefined,
-      );
-      if (!result.extraction_run_id) {
-        throw new Error(result.message);
+    const outcomes: UploadResult[] = [];
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      setStatus(`Extracting ${i + 1}/${files.length}: ${file.name}`);
+      try {
+        const result = await uploadDocument(
+          file,
+          activeProject.project_id,
+          docType || undefined,
+        );
+        outcomes.push({
+          filename: file.name,
+          ok: Boolean(result.extraction_run_id),
+          runId: result.extraction_run_id ?? undefined,
+          message: result.message,
+        });
+      } catch (e) {
+        outcomes.push({
+          filename: file.name,
+          ok: false,
+          message: e instanceof Error ? e.message : "Extraction failed",
+        });
       }
-      setStep("done");
-      setStatus("Extraction complete!");
-      setTimeout(() => navigate(`/extractions/${result.extraction_run_id}`), 800);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Extraction failed");
+      setProgress({ done: i + 1, total: files.length });
+      setResults([...outcomes]);
+    }
+
+    setStep("done");
+    const firstOk = outcomes.find((r) => r.ok && r.runId);
+    if (firstOk?.runId && outcomes.every((r) => r.ok)) {
+      setStatus("All extractions complete!");
+      setTimeout(() => navigate(`/extractions/${firstOk.runId}`), 900);
+    } else if (firstOk?.runId) {
+      setStatus("Finished with some failures — opening first successful result.");
+      setTimeout(() => navigate(`/extractions/${firstOk.runId}`), 1200);
+    } else {
+      setError(outcomes.map((r) => `${r.filename}: ${r.message}`).join("\n"));
       setStep("upload");
     }
   }
@@ -59,10 +118,11 @@ export default function Extract() {
   return (
     <div className="mx-auto max-w-2xl space-y-8">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Extract document</h1>
+        <h1 className="text-2xl font-bold tracking-tight">Extract documents</h1>
         <p className="mt-2 text-sm text-slate-400">
-          Upload invoices, receipts, bank statements, contracts, or resumes. Cash-flow documents
-          feed the analysis on the Cash Flow tab.
+          Upload one or many invoices, receipts, bank statements, contracts, or resumes.
+          Cash-flow direction is detected automatically. Matching invoices are deduplicated
+          against bank lines on the Cash Flow tab.
         </p>
       </div>
 
@@ -70,6 +130,18 @@ export default function Extract() {
         <div className="rounded-xl border border-slate-800 bg-slate-900 p-12 text-center">
           <div className="mx-auto mb-4 h-8 w-8 animate-spin rounded-full border-2 border-brand-500 border-t-transparent" />
           <p className="text-slate-300">{status}</p>
+          <p className="mt-2 text-sm text-slate-500">
+            {progress.done}/{progress.total} complete
+          </p>
+          {results.length > 0 && (
+            <ul className="mt-6 max-h-48 space-y-1 overflow-y-auto text-left text-sm">
+              {results.map((r) => (
+                <li key={r.filename} className={r.ok ? "text-emerald-400" : "text-red-400"}>
+                  {r.ok ? "✓" : "✗"} {r.filename}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       ) : (
         <>
@@ -82,18 +154,44 @@ export default function Extract() {
               type="file"
               accept={ACCEPT}
               id="doc-upload"
+              multiple
               className="hidden"
-              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              onChange={(e) => {
+                if (e.target.files?.length) addFiles(e.target.files);
+                e.target.value = "";
+              }}
             />
             <label htmlFor="doc-upload" className="cursor-pointer">
               <p className="text-lg font-medium text-slate-200">
-            {file ? file.name : "Drop a PDF or image here"}
-          </p>
-          <p className="mt-2 text-sm text-slate-500">
-            Uploading to: {activeProject?.name ?? "select a project"}
-          </p>
+                {files.length
+                  ? `${files.length} file${files.length === 1 ? "" : "s"} selected`
+                  : "Drop PDFs or images here"}
+              </p>
+              <p className="mt-2 text-sm text-slate-500">
+                Multi-select supported · Uploading to: {activeProject?.name ?? "select a project"}
+              </p>
             </label>
           </div>
+
+          {files.length > 0 && (
+            <ul className="space-y-2 rounded-xl border border-slate-800 bg-slate-900 p-4">
+              {files.map((file, index) => (
+                <li
+                  key={`${file.name}-${file.size}-${index}`}
+                  className="flex items-center justify-between gap-3 text-sm"
+                >
+                  <span className="truncate text-slate-200">{file.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => removeFile(index)}
+                    className="shrink-0 text-slate-500 hover:text-red-400"
+                  >
+                    Remove
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
 
           <div>
             <label className="block text-sm font-medium text-slate-300">Document type (optional)</label>
@@ -108,37 +206,25 @@ export default function Extract() {
                 </option>
               ))}
             </select>
+            <p className="mt-2 text-xs text-slate-500">
+              Leave as Auto-detect — invoices are classified as payable or receivable from document
+              content (no manual inflow/outflow needed).
+            </p>
           </div>
 
-          {(docType === "invoice" || docType === "") && (
-            <div>
-              <label className="block text-sm font-medium text-slate-300">
-                Invoice direction (if invoice)
-              </label>
-              <select
-                value={flowDirection}
-                onChange={(e) => setFlowDirection(e.target.value as "payable" | "receivable")}
-                className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-900 px-4 py-2.5 text-sm focus:border-brand-500 focus:outline-none"
-              >
-                <option value="payable">Bill you received (outflow — you pay vendor)</option>
-                <option value="receivable">Invoice you sent (inflow — customer pays you)</option>
-              </select>
-            </div>
-          )}
-
           {error && (
-            <div className="rounded-lg border border-red-900/50 bg-red-950/30 p-4 text-sm text-red-300">
+            <div className="whitespace-pre-wrap rounded-lg border border-red-900/50 bg-red-950/30 p-4 text-sm text-red-300">
               {error}
             </div>
           )}
 
           <button
             type="button"
-            disabled={!file || !activeProject}
+            disabled={!files.length || !activeProject}
             onClick={handleExtract}
             className="w-full rounded-lg bg-brand-600 py-3 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50"
           >
-            Extract structured data
+            Extract {files.length > 1 ? `${files.length} documents` : "structured data"}
           </button>
         </>
       )}

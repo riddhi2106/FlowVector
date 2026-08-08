@@ -9,6 +9,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { formatMoney } from "../lib/formatMoney";
 
 interface MonthlyPoint {
   month: string;
@@ -39,22 +40,17 @@ interface MonthlyForecastChartProps {
     message?: string;
   };
   forecastReliable?: boolean;
-}
-
-function formatCurrency(n: number) {
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    maximumFractionDigits: 0,
-  }).format(n);
+  currency?: string;
 }
 
 export default function MonthlyForecastChart({
   monthlyForecast,
   forecastReliable = true,
+  currency = "USD",
 }: MonthlyForecastChartProps) {
   const historical = monthlyForecast.historical ?? [];
   const predictions = monthlyForecast.predictions ?? [];
+  const money = (n: number) => formatMoney(n, currency);
 
   const chartData: MonthlyPoint[] = [
     ...historical.map((h) => ({
@@ -81,19 +77,15 @@ export default function MonthlyForecastChart({
           <h2 className="text-lg font-semibold">Monthly forecast</h2>
           <p className="text-sm text-slate-400">
             {forecastReliable
-              ? "6-month projection based on historical trends"
+              ? `6-month projection based on historical trends · ${currency}`
               : "Add more months of data for reliable predictions"}
           </p>
         </div>
         {nextMonth && (
           <div className="text-right text-sm">
             <p className="text-slate-400">Next month projected balance</p>
-            <p className="font-semibold text-brand-500">
-              {formatCurrency(nextMonth.projected_balance)}
-            </p>
-            <p className="text-xs text-slate-500">
-              Net {formatCurrency(nextMonth.projected_net)}
-            </p>
+            <p className="font-semibold text-brand-500">{money(nextMonth.projected_balance)}</p>
+            <p className="text-xs text-slate-500">Net {money(nextMonth.projected_net)}</p>
           </div>
         )}
       </div>
@@ -108,7 +100,10 @@ export default function MonthlyForecastChart({
           <ComposedChart data={chartData}>
             <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
             <XAxis dataKey="month" tick={{ fill: "#94a3b8", fontSize: 12 }} />
-            <YAxis tick={{ fill: "#94a3b8", fontSize: 12 }} tickFormatter={(v) => `$${v / 1000}k`} />
+            <YAxis
+              tick={{ fill: "#94a3b8", fontSize: 12 }}
+              tickFormatter={(v) => formatMoney(Number(v), currency)}
+            />
             <Tooltip
               contentStyle={{
                 background: "#0f172a",
@@ -121,7 +116,7 @@ export default function MonthlyForecastChart({
                   projected_net: "Projected net",
                   projected_balance: "Projected balance",
                 };
-                return [formatCurrency(value), labels[name] ?? name];
+                return [money(value), labels[name] ?? name];
               }}
             />
             <Legend />
@@ -144,8 +139,8 @@ export default function MonthlyForecastChart({
           {predictions.slice(0, 3).map((p) => (
             <div key={p.month} className="rounded-lg bg-slate-800/50 p-3 text-center">
               <p className="text-xs uppercase tracking-wide text-slate-500">{p.month}</p>
-              <p className="mt-1 font-medium">{formatCurrency(p.projected_balance)}</p>
-              <p className="text-xs text-slate-500">Net {formatCurrency(p.projected_net)}</p>
+              <p className="mt-1 font-medium">{money(p.projected_balance)}</p>
+              <p className="text-xs text-slate-500">Net {money(p.projected_net)}</p>
             </div>
           ))}
         </div>

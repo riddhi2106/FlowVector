@@ -133,7 +133,8 @@ class InvoiceData(ExtractionModel):
     invoice_number: str | None = None
     invoice_date: date | None = None
     due_date: date | None = None
-    currency: str = "USD"
+    currency: str | None = None
+    flow_direction: str | None = None  # payable | receivable — inferred from document
     subtotal: float | None = None
     tax: float | None = None
     total: float | None = None
@@ -149,6 +150,30 @@ class InvoiceData(ExtractionModel):
     @classmethod
     def _coerce_numeric(cls, value: Any) -> float | None:
         return coerce_float(value)
+
+    @field_validator("currency", mode="before")
+    @classmethod
+    def _normalize_currency(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        text = str(value).strip().upper()
+        if not text or text in ("NULL", "NONE", "N/A", "-"):
+            return None
+        aliases = {"RS": "INR", "₹": "INR", "RUPEES": "INR", "DOLLAR": "USD", "DOLLARS": "USD"}
+        text = aliases.get(text, text)
+        if len(text) == 3 and text.isalpha():
+            return text
+        return None
+
+    @field_validator("flow_direction", mode="before")
+    @classmethod
+    def _normalize_direction(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        text = str(value).strip().lower()
+        if text in ("payable", "receivable"):
+            return text
+        return None
 
     @field_validator("line_items", mode="before")
     @classmethod
@@ -277,6 +302,7 @@ class BankTransaction(ExtractionModel):
 class BankStatementData(ExtractionModel):
     account_name: str | None = None
     institution: str | None = None
+    currency: str | None = None
     period_start: date | None = None
     period_end: date | None = None
     opening_balance: float | None = None
@@ -292,6 +318,20 @@ class BankStatementData(ExtractionModel):
     @classmethod
     def _coerce_balance(cls, value: Any) -> float | None:
         return coerce_float(value)
+
+    @field_validator("currency", mode="before")
+    @classmethod
+    def _normalize_currency(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        text = str(value).strip().upper()
+        if not text or text in ("NULL", "NONE", "N/A", "-"):
+            return None
+        aliases = {"RS": "INR", "₹": "INR", "RUPEES": "INR", "DOLLAR": "USD", "DOLLARS": "USD"}
+        text = aliases.get(text, text)
+        if len(text) == 3 and text.isalpha():
+            return text
+        return None
 
     @field_validator("transactions", mode="before")
     @classmethod
@@ -325,6 +365,7 @@ class CashFlowEvent(BaseModel):
 
 class CashFlowAnalysisResponse(BaseModel):
     project_id: UUID
+    currency: str = "USD"
     metrics: dict[str, Any]
     inflows: list[CashFlowEvent]
     outflows: list[CashFlowEvent]

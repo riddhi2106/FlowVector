@@ -8,6 +8,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { formatMoney } from "../lib/formatMoney";
 
 interface ForecastChartProps {
   forecast: {
@@ -22,19 +23,13 @@ interface ForecastChartProps {
     >;
     daily_series?: { date: string; amount: number }[];
   };
+  currency?: string;
 }
 
-function formatCurrency(n: number) {
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    maximumFractionDigits: 0,
-  }).format(n);
-}
-
-export default function ForecastChart({ forecast }: ForecastChartProps) {
+export default function ForecastChart({ forecast, currency = "USD" }: ForecastChartProps) {
   const daily = forecast.daily_series ?? [];
   const h90 = forecast.horizons?.["90"];
+  const money = (n: number) => formatMoney(n, currency);
 
   const chartData = daily.map((d) => ({
     date: d.date.slice(5),
@@ -46,14 +41,14 @@ export default function ForecastChart({ forecast }: ForecastChartProps) {
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
           <h2 className="text-lg font-semibold">Cash flow predictor</h2>
-          <p className="text-sm text-slate-400">Based on collected document data</p>
+          <p className="text-sm text-slate-400">Based on collected document data · {currency}</p>
         </div>
         {h90 && (
           <div className="text-right text-sm">
             <p className="text-slate-400">90-day projected balance</p>
-            <p className="font-semibold text-brand-500">{formatCurrency(h90.projected_balance)}</p>
+            <p className="font-semibold text-brand-500">{money(h90.projected_balance)}</p>
             <p className="text-xs text-slate-500">
-              {formatCurrency(h90.confidence_low)} – {formatCurrency(h90.confidence_high)}
+              {money(h90.confidence_low)} – {money(h90.confidence_high)}
             </p>
           </div>
         )}
@@ -68,14 +63,17 @@ export default function ForecastChart({ forecast }: ForecastChartProps) {
           <ComposedChart data={chartData}>
             <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
             <XAxis dataKey="date" tick={{ fill: "#94a3b8", fontSize: 12 }} />
-            <YAxis tick={{ fill: "#94a3b8", fontSize: 12 }} tickFormatter={(v) => `$${v}`} />
+            <YAxis
+              tick={{ fill: "#94a3b8", fontSize: 12 }}
+              tickFormatter={(v) => formatMoney(Number(v), currency)}
+            />
             <Tooltip
               contentStyle={{
                 background: "#0f172a",
                 border: "1px solid #334155",
                 borderRadius: "8px",
               }}
-              formatter={(value: number) => [formatCurrency(value), "Net flow"]}
+              formatter={(value: number) => [money(value), "Net flow"]}
             />
             <Area type="monotone" dataKey="amount" fill="#14b8a633" stroke="none" />
             <Line type="monotone" dataKey="amount" stroke="#14b8a6" strokeWidth={2} dot={false} />
@@ -91,7 +89,7 @@ export default function ForecastChart({ forecast }: ForecastChartProps) {
             return (
               <div key={h} className="text-center">
                 <p className="text-xs uppercase tracking-wide text-slate-500">{h}-day</p>
-                <p className="mt-1 font-medium">{formatCurrency(horizon.projected_balance)}</p>
+                <p className="mt-1 font-medium">{money(horizon.projected_balance)}</p>
               </div>
             );
           })}

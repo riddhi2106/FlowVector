@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date
 from typing import Any
 from uuid import UUID
 
@@ -41,13 +41,24 @@ def _base_event(
     )
 
 
+def _resolve_invoice_direction(data: dict[str, Any]) -> str:
+    """Prefer extracted flow_direction; fall back to metadata then payable."""
+    direction = data.get("flow_direction")
+    if direction in ("payable", "receivable"):
+        return direction
+    meta = data.get("_meta") or {}
+    meta_dir = meta.get("flow_direction")
+    if meta_dir in ("payable", "receivable"):
+        return meta_dir
+    return "payable"
+
+
 def _invoice_events(run: LocalExtractionRun, data: dict[str, Any]) -> list[CashFlowEvent]:
     total = _float(data.get("total"))
     if total is None:
         return []
 
-    meta = data.get("_meta") or {}
-    direction = meta.get("flow_direction", "payable")
+    direction = _resolve_invoice_direction(data)
     signed = total if direction == "receivable" else -abs(total)
 
     event_date = (
@@ -172,3 +183,27 @@ def extract_latest_closing_balance(runs: list[LocalExtractionRun]) -> tuple[floa
     if best:
         return best[1], True
     return None, has_bank
+
+
+def resolve_display_currency(runs: list[LocalExtractionRun], project_currency: str = "USD") -> str:
+    """Prefer currency from bank statements, then invoices; else project default. No FX conversion."""
+    bank_currency: str | None = None
+    invoice_currency: str | None = None
+
+    for run in runs:
+        if run.status != ExtractionRunStatus.COMPLETED or not run.extracted_data:
+            continue
+        data = run.extracted_data
+        raw = data.get("currency")
+        if not raw:
+            continue
+        code = str(raw).strip().upper()
+        if len(code) != 3 or not code.isalpha():
+            continue
+        doc_type = run.document_type or run.detected_type
+        if doc_type == DocumentType.BANK_STATEMENT and not bank_currency:
+            bank_currency = code
+        elif doc_type == DocumentType.INVOICE and not invoice_currency:
+            invoice_currency = code
+
+    return bank_currency or invoice_currency or (project_currency or "USD").upper()

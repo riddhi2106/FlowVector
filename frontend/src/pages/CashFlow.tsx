@@ -5,15 +5,7 @@ import ForecastChart from "../components/ForecastChart";
 import MonthlyForecastChart from "../components/MonthlyForecastChart";
 import PlaidConnect from "../components/PlaidConnect";
 import { useProject } from "../context/ProjectContext";
-
-function formatCurrency(n: number | null | undefined) {
-  if (n == null) return "—";
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    maximumFractionDigits: 0,
-  }).format(n);
-}
+import { formatMoney } from "../lib/formatMoney";
 
 const INSIGHT_STYLES: Record<string, string> = {
   critical: "border-red-800/60 bg-red-950/30 text-red-200",
@@ -26,10 +18,12 @@ function FlowList({
   title,
   events,
   variant,
+  currency,
 }: {
   title: string;
   events: CashFlowAnalysis["inflows"];
   variant: "inflow" | "outflow";
+  currency: string;
 }) {
   const color = variant === "inflow" ? "text-emerald-400" : "text-red-400";
   return (
@@ -49,7 +43,7 @@ function FlowList({
                 </p>
               </div>
               <span className={`shrink-0 font-medium ${color}`}>
-                {formatCurrency(Math.abs(e.amount))}
+                {formatMoney(Math.abs(e.amount), currency)}
               </span>
             </li>
           ))}
@@ -169,6 +163,8 @@ export default function CashFlow() {
 
   const m = data.metrics;
   const dq = data.data_quality;
+  const currency = data.currency || activeProject?.currency || "USD";
+  const money = (n: number | null | undefined) => formatMoney(n, currency);
   const runwayDisplay =
     dq.runway_reliable && m.runway_months != null
       ? `${m.runway_months} mo`
@@ -182,7 +178,7 @@ export default function CashFlow() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Cash flow analysis</h1>
           <p className="mt-1 text-sm text-slate-400">
-            {data.documents_processed} documents · {data.events_collected} cash events
+            {data.documents_processed} documents · {data.events_collected} cash events · {currency}
           </p>
         </div>
         <Link
@@ -205,22 +201,22 @@ export default function CashFlow() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <MetricCard
           label="Cash position"
-          value={formatCurrency(m.cash_position as number)}
+          value={money(m.cash_position as number)}
           sub={
             m.cash_position_source === "bank_statement"
               ? "From bank statement"
               : "Estimated"
           }
         />
-        <MetricCard label="Net cash flow" value={formatCurrency(m.net_cash_flow as number)} />
-        <MetricCard label="Total inflows" value={formatCurrency(m.total_inflows as number)} accent="positive" />
-        <MetricCard label="Total outflows" value={formatCurrency(m.total_outflows as number)} accent="warning" />
+        <MetricCard label="Net cash flow" value={money(m.net_cash_flow as number)} />
+        <MetricCard label="Total inflows" value={money(m.total_inflows as number)} accent="positive" />
+        <MetricCard label="Total outflows" value={money(m.total_outflows as number)} accent="warning" />
         <MetricCard
           label="Runway"
           value={runwayDisplay}
           sub={
             m.burn_rate_monthly
-              ? `Burn ~${formatCurrency(m.burn_rate_monthly as number)}/mo`
+              ? `Burn ~${money(m.burn_rate_monthly as number)}/mo`
               : undefined
           }
         />
@@ -253,13 +249,14 @@ export default function CashFlow() {
       <MonthlyForecastChart
         monthlyForecast={data.monthly_forecast ?? {}}
         forecastReliable={dq?.forecast_reliable}
+        currency={currency}
       />
 
-      <ForecastChart forecast={data.forecast} />
+      <ForecastChart forecast={data.forecast} currency={currency} />
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <FlowList title="Inflows" events={data.inflows} variant="inflow" />
-        <FlowList title="Outflows" events={data.outflows} variant="outflow" />
+        <FlowList title="Inflows" events={data.inflows} variant="inflow" currency={currency} />
+        <FlowList title="Outflows" events={data.outflows} variant="outflow" currency={currency} />
       </div>
 
       {data.recurring_expenses.length > 0 && (
@@ -270,7 +267,7 @@ export default function CashFlow() {
               <li key={i} className="flex justify-between text-sm">
                 <span className="text-slate-300">{r.merchant}</span>
                 <span className="text-slate-400">
-                  {formatCurrency(r.avg_amount)} / {Math.round(r.frequency_days)}d
+                  {money(r.avg_amount)} / {Math.round(r.frequency_days)}d
                 </span>
               </li>
             ))}

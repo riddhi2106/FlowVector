@@ -131,6 +131,7 @@ export interface CashFlowEvent {
 
 export interface CashFlowAnalysis {
   project_id: string;
+  currency: string;
   metrics: Record<string, number | string | null>;
   inflows: CashFlowEvent[];
   outflows: CashFlowEvent[];
@@ -242,13 +243,11 @@ export async function uploadDocument(
   file: File,
   projectId: string,
   documentType?: DocumentType,
-  flowDirection?: "payable" | "receivable",
 ): Promise<DocumentUploadResponse> {
   const form = new FormData();
   form.append("file", file);
   form.append("project_id", projectId);
   if (documentType) form.append("document_type", documentType);
-  if (flowDirection) form.append("flow_direction", flowDirection);
   const res = await fetch(apiUrl("/api/v1/documents/upload"), {
     method: "POST",
     headers: await authHeaders(),

@@ -13,6 +13,7 @@ from app.services.cash_flow_normalizer import (
     events_to_transactions,
     extract_latest_closing_balance,
     normalize_extraction_to_events,
+    resolve_display_currency,
 )
 from app.services.extraction_store import list_extraction_runs
 from app.services.project_service import require_project
@@ -26,24 +27,25 @@ async def _generate_narrative(
     data_quality: dict,
     insights: list[dict],
     monthly_forecast: dict,
+    currency: str = "USD",
 ) -> str | None:
     preds = monthly_forecast.get("predictions") or []
     pred_summary = [
-        f"{p['month']}: net ${p['projected_net']:,.0f}, balance ${p['projected_balance']:,.0f}"
+        f"{p['month']}: net {currency} {p['projected_net']:,.0f}, balance {currency} {p['projected_balance']:,.0f}"
         for p in preds[:3]
     ]
 
     prompt = f"""You are a financial analyst advising a small business owner.
 Summarize the cash-flow outlook in 3-5 bullet points. Be direct and actionable.
-Use ONLY the numbers provided — do not invent figures.
+Use ONLY the numbers provided — do not invent figures. Report all amounts in {currency} (do not convert currencies).
 
 Documents analyzed: {documents_processed}
 Cash events: {event_count}
 Data quality: {data_quality.get('level')} (score {data_quality.get('score')}/100)
-Cash position: ${metrics.get('cash_position', 0):,.0f} ({metrics.get('cash_position_source', 'unknown')})
-Monthly burn: ${metrics.get('burn_rate_monthly', 0):,.0f}
+Cash position: {currency} {metrics.get('cash_position', 0):,.0f} ({metrics.get('cash_position_source', 'unknown')})
+Monthly burn: {currency} {metrics.get('burn_rate_monthly', 0):,.0f}
 Runway: {metrics.get('runway_months') or 'N/A'} months
-Avg monthly net: ${metrics.get('avg_monthly_net', 0):,.0f}
+Avg monthly net: {currency} {metrics.get('avg_monthly_net', 0):,.0f}
 
 Key insights:
 {chr(10).join(f"- {i['title']}: {i['message']}" for i in insights[:4])}
@@ -57,9 +59,10 @@ Write a plain-language summary for the business owner:"""
 
 
 async def run_cash_flow_analysis(project_id: UUID) -> CashFlowAnalysisResponse:
-    require_project(project_id)
+    project = require_project(project_id)
     tenant_id = get_tenant_id()
     runs = list_extraction_runs(tenant_id, limit=200, project_id=project_id)
+    currency = resolve_display_currency(runs, getattr(project, "currency", "USD"))
 
     all_events: list[CashFlowEvent] = []
     by_type: Counter[str] = Counter()
@@ -113,7 +116,7 @@ async def run_cash_flow_analysis(project_id: UUID) -> CashFlowAnalysisResponse:
                     "message": (
                         f"{dedup_summary.duplicates_removed} invoice/receipt "
                         f"{'entry' if dedup_summary.duplicates_removed == 1 else 'entries'} "
-                        "matched bank statement lines and were excluded from totals."
+                        "matched bank statement lines (or duplicate uploads) and were excluded from totals."
                     ),
                 },
             )
@@ -157,10 +160,12 @@ async def run_cash_flow_analysis(project_id: UUID) -> CashFlowAnalysisResponse:
         data_quality=data_quality,
         insights=insights,
         monthly_forecast=monthly_forecast,
+        currency=currency,
     )
 
     return CashFlowAnalysisResponse(
         project_id=project_id,
+        currency=currency,
         metrics=metrics,
         inflows=inflows[:50],
         outflows=outflows[:50],
