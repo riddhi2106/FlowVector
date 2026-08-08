@@ -18,13 +18,16 @@ SUPPORTED_MIME_TYPES = {
 }
 
 # Minimum quality score before we re-OCR a PDF page (0–1).
-_OCR_QUALITY_THRESHOLD = 0.42
+_OCR_QUALITY_THRESHOLD = 0.35
 # Stop trying alternate OCR modes once quality clears this.
-_OCR_GOOD_ENOUGH = 0.55
-# 200dpi is ~2× faster than 300 and still readable for statements.
-_PDF_RENDER_DPI = 200
-# LLM prompts only use the first ~12k chars — stop extracting past this.
-_TEXT_CHAR_BUDGET = 14_000
+_OCR_GOOD_ENOUGH = 0.50
+# Fast OCR render — still enough for statements/invoices.
+_PDF_RENDER_DPI = 150
+# LLM prompts only use a few thousand chars — stop extracting past this.
+_TEXT_CHAR_BUDGET = 8_000
+# If plain PDF text is this good, skip tables/OCR entirely.
+_FAST_TEXT_QUALITY = 0.55
+_FAST_TEXT_MIN_CHARS = 80
 
 
 def guess_mime(filename: str, content_type: str | None) -> str:
@@ -78,22 +81,15 @@ def _ocr_image(image: "Image.Image") -> str:
     import pytesseract
 
     prepped = _preprocess_image_for_ocr(image)
-    configs = (
-        r"--oem 3 --psm 6 -c preserve_interword_spaces=1",
-        r"--oem 3 --psm 4 -c preserve_interword_spaces=1",
-        r"--oem 3 --psm 11 -c preserve_interword_spaces=1",
+    # Single fast pass — multi-config OCR triples latency for little gain.
+    raw = (
+        pytesseract.image_to_string(
+            prepped,
+            config=r"--oem 3 --psm 6 -c preserve_interword_spaces=1",
+        )
+        or ""
     )
-    best = ""
-    best_score = 0.0
-    for config in configs:
-        raw = pytesseract.image_to_string(prepped, config=config) or ""
-        score = text_quality_score(raw)
-        if score > best_score:
-            best_score = score
-            best = raw
-        if best_score >= _OCR_GOOD_ENOUGH:
-            break
-    return best.strip()
+    return raw.strip()
 
 
 def _format_table(table: list[list | None]) -> str:
@@ -148,8 +144,15 @@ def _extract_words_as_lines(page, *, y_tolerance: float = 4) -> str:
 
 
 def _extract_pdf_page_text(page, page_index: int) -> str:
-    sections: list[str] = []
+    # Fast path: plain text layer (most digital invoices/statements).
+    plain = (page.extract_text() or "").strip()
+    if (
+        len(plain) >= _FAST_TEXT_MIN_CHARS
+        and text_quality_score(plain) >= _FAST_TEXT_QUALITY
+    ):
+        return plain
 
+    sections: list[str] = []
     layout_text = (
         page.extract_text(
             x_tolerance=1,
@@ -161,27 +164,27 @@ def _extract_pdf_page_text(page, page_index: int) -> str:
     ).strip()
     if layout_text:
         sections.append(layout_text)
+    elif plain:
+        sections.append(plain)
 
-    word_lines = _extract_words_as_lines(page)
-    if word_lines and text_quality_score(word_lines) > text_quality_score(layout_text):
-        sections.append(word_lines)
-
-    tables = page.extract_tables(
-        table_settings={
-            "vertical_strategy": "lines_strict",
-            "horizontal_strategy": "lines_strict",
-            "intersection_tolerance": 5,
-        }
-    ) or []
-    if not tables:
-        tables = page.extract_tables() or []
-
-    for table_index, table in enumerate(tables, start=1):
-        formatted = _format_table(table)
-        if formatted:
-            sections.append(f"[Table {page_index + 1}.{table_index}]\n{formatted}")
+    # Only rebuild word lines when layout text is weak.
+    if text_quality_score("\n".join(sections)) < _FAST_TEXT_QUALITY:
+        word_lines = _extract_words_as_lines(page)
+        if word_lines and text_quality_score(word_lines) > text_quality_score(
+            "\n".join(sections)
+        ):
+            sections.append(word_lines)
 
     combined = "\n\n".join(sections)
+    # Skip expensive table parsing when we already have usable text.
+    if text_quality_score(combined) < _FAST_TEXT_QUALITY:
+        tables = page.extract_tables() or []
+        for table_index, table in enumerate(tables, start=1):
+            formatted = _format_table(table)
+            if formatted:
+                sections.append(f"[Table {page_index + 1}.{table_index}]\n{formatted}")
+        combined = "\n\n".join(sections)
+
     if text_quality_score(combined) < _OCR_QUALITY_THRESHOLD:
         ocr_text = _ocr_pdf_page_image(page)
         if ocr_text and text_quality_score(ocr_text) > text_quality_score(combined):

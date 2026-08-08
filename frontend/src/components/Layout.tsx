@@ -28,9 +28,9 @@ export default function Layout() {
     <div className="min-h-screen">
       <header className="border-b border-slate-800 bg-slate-900/80 backdrop-blur">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-4">
-          <Link to="/" className="flex items-center gap-2">
+          <Link to="/app" className="flex flex-col leading-tight">
             <span className="text-xl font-bold tracking-tight text-brand-500">FlowVector</span>
-            <span className="hidden text-sm text-slate-400 sm:inline">Document intelligence</span>
+            <span className="text-xs text-slate-400">Cash-flow clarity</span>
           </Link>
 
           <div className="flex flex-wrap items-center gap-3">
@@ -62,7 +62,7 @@ export default function Layout() {
 
             <nav className="flex gap-1">
               <NavLink
-                to="/"
+                to="/app"
                 end
                 className={({ isActive }) =>
                   `rounded-lg px-4 py-2 text-sm font-medium transition ${
@@ -73,7 +73,7 @@ export default function Layout() {
                 Dashboard
               </NavLink>
               <NavLink
-                to="/cashflow"
+                to="/app/cashflow"
                 className={({ isActive }) =>
                   `rounded-lg px-4 py-2 text-sm font-medium transition ${
                     isActive ? "bg-brand-600 text-white" : "text-slate-300 hover:bg-slate-800"
@@ -83,7 +83,7 @@ export default function Layout() {
                 Cash Flow
               </NavLink>
               <NavLink
-                to="/extract"
+                to="/app/extract"
                 className={({ isActive }) =>
                   `rounded-lg px-4 py-2 text-sm font-medium transition ${
                     isActive ? "bg-brand-600 text-white" : "text-slate-300 hover:bg-slate-800"
@@ -93,7 +93,7 @@ export default function Layout() {
                 Extract
               </NavLink>
               <NavLink
-                to="/history"
+                to="/app/history"
                 className={({ isActive }) =>
                   `rounded-lg px-4 py-2 text-sm font-medium transition ${
                     isActive ? "bg-brand-600 text-white" : "text-slate-300 hover:bg-slate-800"

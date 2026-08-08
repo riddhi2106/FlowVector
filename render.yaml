@@ -29,7 +29,7 @@ services:
       - key: GOOGLE_API_KEY
         sync: false
       - key: GEMMA_MODEL
-        value: gemma-4-26b-a4b-it
+        value: gemini-2.5-flash-lite
       - key: LLM_PROVIDER
         value: auto
       - key: PLAID_CLIENT_ID

@@ -28,9 +28,9 @@ class Settings(BaseSettings):
     plaid_secret: str = ""
     plaid_env: str = "sandbox"
 
-    # Google AI Studio (Gemma) — primary LLM
+    # Google AI Studio — use a Flash-Lite model for fast extraction
     google_api_key: str = ""
-    gemma_model: str = "gemma-3-12b-it"
+    gemma_model: str = "gemini-2.5-flash-lite"
     llm_provider: str = "auto"  # auto | google | ollama
 
     # MCP server (stdio / HTTP at /mcp)

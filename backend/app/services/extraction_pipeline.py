@@ -4,7 +4,7 @@ import asyncio
 
 from fastapi import UploadFile
 
-from app.core.auth import get_tenant_id
+from app.core.auth import get_tenant_id, tenant_id_ctx
 from app.extractors.document_extractors import extract_by_type
 from app.models.extraction_schemas import (
     DocumentType,
@@ -27,7 +27,6 @@ from app.services.extraction_store import (
     list_extraction_runs,
     persist_document,
     persist_extraction_run,
-    save_extraction_run,
     upload_raw_document,
 )
 from app.services.extraction_validator import validate_extraction
@@ -38,13 +37,17 @@ from app.services.project_service import require_project
 
 SCHEMA_VERSION = "1.0.0"
 
+# Cap concurrent OCR/LLM jobs on a single API instance.
+_extraction_sem = asyncio.Semaphore(3)
 
-async def upload_document(
+
+async def enqueue_document_upload(
     file: UploadFile,
     project_id: UUID,
     document_type_hint: DocumentType | None = None,
     flow_direction: str | None = None,
 ) -> DocumentUploadResponse:
+    """Persist the file and create a CREATED run. Extraction runs in the background."""
     if not file.filename:
         raise ValueError("Filename is required.")
 
@@ -56,7 +59,7 @@ async def upload_document(
 
     mime_type = guess_mime(file.filename, file.content_type)
     if mime_type not in SUPPORTED_MIME_TYPES:
-        raise ValueError(f"Unsupported file type. Supported: PDF, PNG, JPG, WEBP, TIFF.")
+        raise ValueError("Unsupported file type. Supported: PDF, PNG, JPG, WEBP, TIFF.")
 
     tenant_id = get_tenant_id()
     doc_id = uuid4()
@@ -76,45 +79,100 @@ async def upload_document(
     )
     persist_document(doc)
 
-    run_response = await run_extraction_pipeline(
-        doc_id, document_type_hint, file_content=content, flow_direction=flow_direction
-    )
-    doc = get_document(doc_id)
-    return DocumentUploadResponse(
-        document_id=doc_id,
-        extraction_run_id=run_response.run_id,
-        filename=file.filename,
-        mime_type=mime_type,
-        page_count=doc.page_count if doc else None,
-        message=run_response.message,
-    )
-
-
-async def run_extraction_pipeline(
-    document_id: UUID,
-    document_type_hint: DocumentType | None = None,
-    file_content: bytes | None = None,
-    flow_direction: str | None = None,
-) -> ExtractionRunResponse:
-    tenant_id = get_tenant_id()
-    doc = get_document(document_id)
-    if not doc or doc.tenant_id != tenant_id:
-        raise ValueError("Document not found.")
-
     run_id = uuid4()
     run = LocalExtractionRun(
         id=run_id,
         tenant_id=tenant_id,
-        project_id=doc.project_id,
-        document_id=document_id,
+        project_id=project_id,
+        document_id=doc_id,
         status=ExtractionRunStatus.CREATED,
         document_type=document_type_hint,
     )
-    save_extraction_run(run)
+    persist_extraction_run(run)
+
+    return DocumentUploadResponse(
+        document_id=doc_id,
+        extraction_run_id=run_id,
+        filename=file.filename,
+        mime_type=mime_type,
+        page_count=None,
+        status=ExtractionRunStatus.CREATED,
+        message="Upload accepted — extraction queued.",
+    )
+
+
+async def process_extraction_job(
+    run_id: UUID,
+    tenant_id: UUID,
+    document_type_hint: DocumentType | None = None,
+    flow_direction: str | None = None,
+) -> None:
+    """Background worker entrypoint. Restores tenant context for the job."""
+    token = tenant_id_ctx.set(tenant_id)
+    try:
+        async with _extraction_sem:
+            await run_extraction_pipeline(
+                document_id=None,
+                document_type_hint=document_type_hint,
+                flow_direction=flow_direction,
+                run_id=run_id,
+            )
+    finally:
+        tenant_id_ctx.reset(token)
+
+
+# Back-compat alias used by older call sites
+async def upload_document(
+    file: UploadFile,
+    project_id: UUID,
+    document_type_hint: DocumentType | None = None,
+    flow_direction: str | None = None,
+) -> DocumentUploadResponse:
+    return await enqueue_document_upload(
+        file, project_id, document_type_hint, flow_direction
+    )
+
+
+async def run_extraction_pipeline(
+    document_id: UUID | None = None,
+    document_type_hint: DocumentType | None = None,
+    file_content: bytes | None = None,
+    flow_direction: str | None = None,
+    run_id: UUID | None = None,
+) -> ExtractionRunResponse:
+    tenant_id = get_tenant_id()
+
+    if run_id is not None:
+        run = get_extraction_run(run_id)
+        if not run or run.tenant_id != tenant_id:
+            raise ValueError("Extraction run not found.")
+        doc = get_document(run.document_id)
+        if not doc or doc.tenant_id != tenant_id:
+            raise ValueError("Document not found.")
+        document_id = run.document_id
+        if document_type_hint is None:
+            document_type_hint = run.document_type
+    else:
+        if document_id is None:
+            raise ValueError("document_id or run_id is required.")
+        doc = get_document(document_id)
+        if not doc or doc.tenant_id != tenant_id:
+            raise ValueError("Document not found.")
+        run_id = uuid4()
+        run = LocalExtractionRun(
+            id=run_id,
+            tenant_id=tenant_id,
+            project_id=doc.project_id,
+            document_id=document_id,
+            status=ExtractionRunStatus.CREATED,
+            document_type=document_type_hint,
+        )
+        persist_extraction_run(run)
 
     def advance(status: ExtractionRunStatus) -> None:
         run.status = status
-        save_extraction_run(run)
+        # Persist each stage so the UI can poll progress via Supabase/local store.
+        persist_extraction_run(run)
 
     try:
         advance(ExtractionRunStatus.EXTRACTING_TEXT)
@@ -133,7 +191,7 @@ async def run_extraction_pipeline(
         run.detected_type = detected_type
         run.type_confidence = confidence
         run.document_type = document_type_hint or detected_type
-        save_extraction_run(run)
+        persist_extraction_run(run)
 
         advance(ExtractionRunStatus.EXTRACTING)
         extracted, field_confidence = await extract_by_type(run.document_type, text)
@@ -141,7 +199,7 @@ async def run_extraction_pipeline(
             extracted = {**extracted, "_meta": {"flow_direction": flow_direction}}
         run.extracted_data = sanitize_for_postgres(extracted)
         run.field_confidence = field_confidence
-        save_extraction_run(run)
+        persist_extraction_run(run)
 
         advance(ExtractionRunStatus.VALIDATING)
         validated, errors = validate_extraction(text, extracted)
@@ -153,7 +211,7 @@ async def run_extraction_pipeline(
         persist_extraction_run(run)
 
         return ExtractionRunResponse(
-            run_id=run_id,
+            run_id=run.id,
             document_id=document_id,
             status=run.status,
             document_type=run.document_type,
@@ -165,7 +223,7 @@ async def run_extraction_pipeline(
         run.completed_at = datetime.utcnow()
         persist_extraction_run(run)
         return ExtractionRunResponse(
-            run_id=run_id,
+            run_id=run.id,
             document_id=document_id,
             status=run.status,
             document_type=run.document_type,

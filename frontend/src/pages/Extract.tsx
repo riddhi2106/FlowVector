@@ -1,6 +1,11 @@
 import { useCallback, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { uploadDocument, type DocumentType } from "../api/client";
+import {
+  fetchExtractionDetail,
+  uploadDocument,
+  type DocumentType,
+  type ExtractionRunStatus,
+} from "../api/client";
 import { useProject } from "../context/ProjectContext";
 
 const DOCUMENT_TYPES: { value: DocumentType | ""; label: string }[] = [
@@ -14,16 +19,42 @@ const DOCUMENT_TYPES: { value: DocumentType | ""; label: string }[] = [
 
 const ACCEPT = ".pdf,.png,.jpg,.jpeg,.webp,.tif,.tiff";
 const ALLOWED_EXT = new Set(["pdf", "png", "jpg", "jpeg", "webp", "tif", "tiff"]);
+const POLL_MS = 1200;
+const TERMINAL = new Set<ExtractionRunStatus>(["COMPLETED", "FAILED"]);
+
+const STAGE_LABEL: Record<ExtractionRunStatus, string> = {
+  CREATED: "Queued",
+  EXTRACTING_TEXT: "Reading document",
+  CLASSIFYING: "Detecting type",
+  EXTRACTING: "Extracting fields",
+  VALIDATING: "Validating",
+  COMPLETED: "Done",
+  FAILED: "Failed",
+};
+
+const STAGE_PCT: Record<ExtractionRunStatus, number> = {
+  CREATED: 8,
+  EXTRACTING_TEXT: 28,
+  CLASSIFYING: 45,
+  EXTRACTING: 72,
+  VALIDATING: 90,
+  COMPLETED: 100,
+  FAILED: 100,
+};
 
 function isAllowedFile(file: File): boolean {
   const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
   return ALLOWED_EXT.has(ext);
 }
 
-type UploadResult = {
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+type JobRow = {
   filename: string;
-  ok: boolean;
   runId?: string;
+  status: ExtractionRunStatus | "UPLOADING" | "UPLOAD_FAILED";
   message: string;
 };
 
@@ -33,9 +64,7 @@ export default function Extract() {
   const [files, setFiles] = useState<File[]>([]);
   const [docType, setDocType] = useState<DocumentType | "">("");
   const [step, setStep] = useState<"upload" | "running" | "done">("upload");
-  const [status, setStatus] = useState("");
-  const [progress, setProgress] = useState({ done: 0, total: 0 });
-  const [results, setResults] = useState<UploadResult[]>([]);
+  const [jobs, setJobs] = useState<JobRow[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   const addFiles = useCallback((incoming: FileList | File[]) => {
@@ -67,64 +96,121 @@ export default function Extract() {
     setFiles((prev) => prev.filter((_, i) => i !== index));
   }
 
+  function patchJob(index: number, patch: Partial<JobRow>) {
+    setJobs((prev) => prev.map((job, i) => (i === index ? { ...job, ...patch } : job)));
+  }
+
+  async function pollUntilDone(runId: string, index: number): Promise<ExtractionRunStatus> {
+    for (;;) {
+      const detail = await fetchExtractionDetail(runId);
+      patchJob(index, {
+        status: detail.status,
+        message:
+          detail.status === "FAILED"
+            ? detail.error_message || "Extraction failed"
+            : STAGE_LABEL[detail.status],
+      });
+      if (TERMINAL.has(detail.status)) return detail.status;
+      await sleep(POLL_MS);
+    }
+  }
+
   async function handleExtract() {
     if (!files.length || !activeProject) return;
     setStep("running");
     setError(null);
-    setResults([]);
-    setProgress({ done: 0, total: files.length });
+    setJobs(
+      files.map((file) => ({
+        filename: file.name,
+        status: "UPLOADING",
+        message: "Uploading…",
+      })),
+    );
 
-    const outcomes: UploadResult[] = new Array(files.length);
-    let completed = 0;
-    const concurrency = Math.min(3, files.length);
+    const outcomes: JobRow[] = files.map((file) => ({
+      filename: file.name,
+      status: "UPLOADING" as const,
+      message: "Uploading…",
+    }));
+
+    // Fast parallel uploads — extraction continues in the background on the API.
+    const concurrency = Math.min(5, files.length);
     let nextIndex = 0;
 
-    async function worker() {
+    async function uploadWorker() {
       while (true) {
         const i = nextIndex++;
         if (i >= files.length) return;
         const file = files[i];
-        setStatus(`Extracting ${completed + 1}/${files.length}… (${file.name})`);
         try {
           const result = await uploadDocument(
             file,
             activeProject!.project_id,
             docType || undefined,
           );
+          if (!result.extraction_run_id) {
+            outcomes[i] = {
+              filename: file.name,
+              status: "UPLOAD_FAILED",
+              message: result.message || "Upload failed",
+            };
+            patchJob(i, outcomes[i]);
+            continue;
+          }
           outcomes[i] = {
             filename: file.name,
-            ok: Boolean(result.extraction_run_id),
-            runId: result.extraction_run_id ?? undefined,
-            message: result.message,
+            runId: result.extraction_run_id,
+            status: result.status ?? "CREATED",
+            message: STAGE_LABEL[result.status ?? "CREATED"],
+          };
+          patchJob(i, outcomes[i]);
+          const finalStatus = await pollUntilDone(result.extraction_run_id, i);
+          outcomes[i] = {
+            ...outcomes[i],
+            status: finalStatus,
+            message:
+              finalStatus === "FAILED"
+                ? outcomes[i].message || "Extraction failed"
+                : STAGE_LABEL[finalStatus],
           };
         } catch (e) {
           outcomes[i] = {
             filename: file.name,
-            ok: false,
-            message: e instanceof Error ? e.message : "Extraction failed",
+            status: "UPLOAD_FAILED",
+            message: e instanceof Error ? e.message : "Upload failed",
           };
+          patchJob(i, outcomes[i]);
         }
-        completed += 1;
-        setProgress({ done: completed, total: files.length });
-        setResults(outcomes.filter(Boolean));
       }
     }
 
-    await Promise.all(Array.from({ length: concurrency }, () => worker()));
+    await Promise.all(Array.from({ length: concurrency }, () => uploadWorker()));
 
+    setJobs([...outcomes]);
     setStep("done");
-    const firstOk = outcomes.find((r) => r?.ok && r.runId);
-    if (firstOk?.runId && outcomes.every((r) => r?.ok)) {
-      setStatus("All extractions complete!");
-      setTimeout(() => navigate(`/extractions/${firstOk.runId}`), 900);
+    const firstOk = outcomes.find((r) => r.status === "COMPLETED" && r.runId);
+    const allOk = outcomes.every((r) => r.status === "COMPLETED");
+    if (firstOk?.runId && allOk) {
+      setTimeout(() => navigate(`/app/extractions/${firstOk.runId}`), 700);
     } else if (firstOk?.runId) {
-      setStatus("Finished with some failures — opening first successful result.");
-      setTimeout(() => navigate(`/extractions/${firstOk.runId}`), 1200);
+      setTimeout(() => navigate(`/app/extractions/${firstOk.runId}`), 1000);
     } else {
       setError(outcomes.map((r) => `${r.filename}: ${r.message}`).join("\n"));
       setStep("upload");
     }
   }
+
+  const doneCount = jobs.filter((j) => j.status === "COMPLETED" || j.status === "FAILED" || j.status === "UPLOAD_FAILED").length;
+  const overallPct =
+    jobs.length === 0
+      ? 0
+      : Math.round(
+          jobs.reduce((sum, job) => {
+            if (job.status === "UPLOADING") return sum + 4;
+            if (job.status === "UPLOAD_FAILED") return sum + 100;
+            return sum + STAGE_PCT[job.status as ExtractionRunStatus];
+          }, 0) / jobs.length,
+        );
 
   return (
     <div className="mx-auto max-w-2xl space-y-8">
@@ -132,27 +218,70 @@ export default function Extract() {
         <h1 className="text-2xl font-bold tracking-tight">Extract documents</h1>
         <p className="mt-2 text-sm text-slate-400">
           Upload one or many invoices, receipts, bank statements, contracts, or resumes.
-          Cash-flow direction is detected automatically. Matching invoices are deduplicated
-          against bank lines on the Cash Flow tab.
+          Files are accepted immediately; extraction runs in the background with live progress.
         </p>
       </div>
 
-      {step === "running" ? (
-        <div className="rounded-xl border border-slate-800 bg-slate-900 p-12 text-center">
-          <div className="mx-auto mb-4 h-8 w-8 animate-spin rounded-full border-2 border-brand-500 border-t-transparent" />
-          <p className="text-slate-300">{status}</p>
-          <p className="mt-2 text-sm text-slate-500">
-            {progress.done}/{progress.total} complete
-          </p>
-          {results.length > 0 && (
-            <ul className="mt-6 max-h-48 space-y-1 overflow-y-auto text-left text-sm">
-              {results.map((r) => (
-                <li key={r.filename} className={r.ok ? "text-emerald-400" : "text-red-400"}>
-                  {r.ok ? "✓" : "✗"} {r.filename}
+      {step === "running" || (step === "done" && jobs.length > 0 && !error) ? (
+        <div className="rounded-xl border border-slate-800 bg-slate-900 p-8">
+          <div className="mb-6 text-center">
+            {step === "running" && (
+              <div className="mx-auto mb-4 h-8 w-8 animate-spin rounded-full border-2 border-brand-500 border-t-transparent" />
+            )}
+            <p className="text-slate-200">
+              {step === "running" ? "Extracting in the background…" : "All jobs finished"}
+            </p>
+            <p className="mt-1 text-sm text-slate-500">
+              {doneCount}/{jobs.length} finished · {overallPct}%
+            </p>
+            <div className="mx-auto mt-4 h-2 max-w-md overflow-hidden rounded-full bg-slate-800">
+              <div
+                className="h-full rounded-full bg-brand-500 transition-all duration-500"
+                style={{ width: `${overallPct}%` }}
+              />
+            </div>
+          </div>
+
+          <ul className="space-y-3">
+            {jobs.map((job) => {
+              const pct =
+                job.status === "UPLOADING"
+                  ? 4
+                  : job.status === "UPLOAD_FAILED"
+                    ? 100
+                    : STAGE_PCT[job.status as ExtractionRunStatus];
+              const failed = job.status === "FAILED" || job.status === "UPLOAD_FAILED";
+              const done = job.status === "COMPLETED";
+              return (
+                <li
+                  key={`${job.filename}-${job.runId ?? "pending"}`}
+                  className="rounded-lg border border-slate-800 bg-slate-950/50 p-3"
+                >
+                  <div className="flex items-start justify-between gap-3 text-sm">
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-slate-200">{job.filename}</p>
+                      <p
+                        className={`mt-0.5 text-xs ${
+                          failed ? "text-red-400" : done ? "text-emerald-400" : "text-slate-400"
+                        }`}
+                      >
+                        {job.message}
+                      </p>
+                    </div>
+                    <span className="shrink-0 text-xs text-slate-500">{pct}%</span>
+                  </div>
+                  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${
+                        failed ? "bg-red-500" : done ? "bg-emerald-500" : "bg-brand-500"
+                      }`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
                 </li>
-              ))}
-            </ul>
-          )}
+              );
+            })}
+          </ul>
         </div>
       ) : (
         <>

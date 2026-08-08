@@ -169,22 +169,25 @@ def persist_extraction_run(run: LocalExtractionRun) -> None:
 
 
 def get_extraction_run(run_id: UUID) -> LocalExtractionRun | None:
+    tenant_id = get_tenant_id()
+    # Prefer local copy first — background workers update it every stage on this instance.
+    local = local_get_extraction_run(run_id)
+    if local and local.tenant_id == tenant_id:
+        return local
+
     if get_supabase_client():
         client = get_supabase_client()
         result = (
             client.table("extraction_runs")
             .select("*")
             .eq("id", str(run_id))
-            .eq("tenant_id", str(get_tenant_id()))
+            .eq("tenant_id", str(tenant_id))
             .maybe_single()
             .execute()
         )
         row = supabase_row(result)
         if row:
             return _row_to_extraction_run(row)
-    run = local_get_extraction_run(run_id)
-    if run and run.tenant_id == get_tenant_id():
-        return run
     return None
 
 

@@ -18,6 +18,18 @@ function statusBadge(status: ExtractionRunSummary["status"]) {
   const styles: Record<string, string> = {
     COMPLETED: "bg-emerald-950/50 text-emerald-300 border-emerald-900/50",
     FAILED: "bg-red-950/50 text-red-300 border-red-900/50",
+    CREATED: "bg-slate-800 text-slate-300 border-slate-700",
+    EXTRACTING_TEXT: "bg-sky-950/40 text-sky-300 border-sky-900/50",
+    CLASSIFYING: "bg-sky-950/40 text-sky-300 border-sky-900/50",
+    EXTRACTING: "bg-sky-950/40 text-sky-300 border-sky-900/50",
+    VALIDATING: "bg-sky-950/40 text-sky-300 border-sky-900/50",
+  };
+  const labels: Record<string, string> = {
+    CREATED: "QUEUED",
+    EXTRACTING_TEXT: "READING",
+    CLASSIFYING: "CLASSIFYING",
+    EXTRACTING: "EXTRACTING",
+    VALIDATING: "VALIDATING",
   };
   return (
     <span
@@ -25,7 +37,7 @@ function statusBadge(status: ExtractionRunSummary["status"]) {
         styles[status] ?? "bg-slate-800 text-slate-300 border-slate-700"
       }`}
     >
-      {status.replace(/_/g, " ")}
+      {(labels[status] ?? status).replace(/_/g, " ")}
     </span>
   );
 }
@@ -131,7 +143,7 @@ export default function History() {
         <div className="rounded-xl border border-slate-800 bg-slate-900 p-12 text-center">
           <h2 className="text-lg font-semibold">No extractions yet</h2>
           <Link
-            to="/extract"
+            to="/app/extract"
             className="mt-6 inline-block rounded-lg bg-brand-600 px-6 py-3 text-sm font-medium text-white hover:bg-brand-700"
           >
             Extract a document
@@ -175,7 +187,7 @@ export default function History() {
                     <div className="flex justify-end gap-2">
                       {run.status === "COMPLETED" && (
                         <Link
-                          to={`/extractions/${run.run_id}`}
+                          to={`/app/extractions/${run.run_id}`}
                           className="rounded-lg px-3 py-1.5 text-xs font-medium text-brand-400 hover:bg-slate-800"
                         >
                           View

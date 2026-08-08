@@ -14,6 +14,20 @@ const INSIGHT_STYLES: Record<string, string> = {
   info: "border-slate-700 bg-slate-800/50 text-slate-300",
 };
 
+const ACTION_STYLES: Record<string, string> = {
+  critical: "border-red-800/60 bg-red-950/25",
+  high: "border-amber-800/60 bg-amber-950/20",
+  medium: "border-slate-700 bg-slate-900",
+  low: "border-slate-800 bg-slate-900/80",
+};
+
+const ACTION_BADGE: Record<string, string> = {
+  critical: "bg-red-950/60 text-red-300 border-red-900/50",
+  high: "bg-amber-950/50 text-amber-300 border-amber-900/40",
+  medium: "bg-slate-800 text-slate-300 border-slate-700",
+  low: "bg-emerald-950/40 text-emerald-300 border-emerald-900/40",
+};
+
 function FlowList({
   title,
   events,
@@ -145,7 +159,7 @@ export default function CashFlow() {
             Connect a bank account via Plaid or upload invoices, receipts, and bank statements.
           </p>
           <Link
-            to="/extract"
+            to="/app/extract"
             className="mt-6 inline-block rounded-lg bg-brand-600 px-6 py-3 text-sm font-medium text-white hover:bg-brand-700"
           >
             Extract documents
@@ -182,7 +196,7 @@ export default function CashFlow() {
           </p>
         </div>
         <Link
-          to="/extract"
+          to="/app/extract"
           className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700"
         >
           + Add documents
@@ -221,6 +235,48 @@ export default function CashFlow() {
           }
         />
       </div>
+
+      {(data.actions?.length ?? 0) > 0 && (
+        <div className="space-y-3">
+          <div>
+            <h2 className="text-lg font-semibold">Cash operating guide</h2>
+            <p className="mt-1 text-sm text-slate-400">
+              Ranked moves to protect cash — each action cites verified metrics (not freeform AI advice).
+            </p>
+          </div>
+          <ol className="space-y-3">
+            {data.actions!.map((item, index) => (
+              <li
+                key={item.id}
+                className={`rounded-xl border p-5 ${ACTION_STYLES[item.severity] ?? ACTION_STYLES.medium}`}
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs uppercase tracking-wide text-slate-500">
+                      #{index + 1} · {item.category}
+                    </p>
+                    <p className="mt-1 text-base font-semibold text-slate-100">{item.title}</p>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-md border px-2.5 py-0.5 text-xs font-medium ${
+                      ACTION_BADGE[item.severity] ?? ACTION_BADGE.medium
+                    }`}
+                  >
+                    {item.severity}
+                  </span>
+                </div>
+                <p className="mt-3 text-sm font-medium text-brand-400">Do this: {item.action}</p>
+                <p className="mt-2 text-sm text-slate-400">{item.rationale}</p>
+                {item.metric_refs?.length > 0 && (
+                  <p className="mt-3 font-mono text-[11px] leading-relaxed text-slate-500">
+                    Based on: {item.metric_refs.join(" · ")}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
 
       {data.insights.length > 0 && (
         <div className="space-y-3">

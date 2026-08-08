@@ -74,7 +74,7 @@ When unsure, choose "payable" (most uploaded PDFs are bills the business pays).
 Use only values present in the text. Do not invent numbers. Prefer currency symbols/codes in the document (₹/INR, $/USD, etc.).
 
 Document text:
-{text[:12000]}
+{text[:5000]}
 """
     llm_data = await _llm_extract(prompt) or {}
     merged = {**llm_data, **{k: v for k, v in regex_data.items() if v is not None}}
@@ -175,7 +175,7 @@ Return JSON only with this structure:
 Use only values present in the text.
 
 Document text:
-{text[:12000]}
+{text[:8000]}
 """
     llm_data = await _llm_extract(prompt) or {}
     resume = ResumeData.model_validate(llm_data)
@@ -198,7 +198,7 @@ Return JSON only with this structure:
 Use only values present in the text.
 
 Document text:
-{text[:12000]}
+{text[:8000]}
 """
     llm_data = await _llm_extract(prompt) or {}
     contract = ContractData.model_validate(llm_data)
@@ -221,7 +221,7 @@ Return JSON only with this structure:
 Use only values present in the text. Do not invent numbers.
 
 Document text:
-{text[:12000]}
+{text[:8000]}
 """
     llm_data = await _llm_extract(prompt) or {}
     receipt = ReceiptData.model_validate(llm_data)
@@ -255,7 +255,7 @@ Amounts may use commas (e.g. 45,000.00) or INR prefix. Tables may use | or tab-s
 Use only values present in the text. Do not invent numbers.
 
 Document text:
-{text[:12000]}
+{text[:8000]}
 """
     llm_data = await _llm_extract(prompt) or {}
     try:

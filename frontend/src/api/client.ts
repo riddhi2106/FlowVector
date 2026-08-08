@@ -62,6 +62,7 @@ export interface DocumentUploadResponse {
   mime_type: string;
   page_count: number | null;
   message: string;
+  status?: ExtractionRunStatus;
 }
 
 export interface ExtractionRunSummary {
@@ -177,6 +178,16 @@ export interface CashFlowAnalysis {
     recommendations: string[];
   };
   insights: { type: string; title: string; message: string }[];
+  actions?: {
+    id: string;
+    priority: number;
+    severity: "critical" | "high" | "medium" | "low" | string;
+    category: string;
+    title: string;
+    action: string;
+    rationale: string;
+    metric_refs: string[];
+  }[];
   deduplication: {
     bank_events: number;
     document_events: number;

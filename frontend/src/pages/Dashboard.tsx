@@ -43,7 +43,7 @@ export default function Dashboard() {
           Upload a PDF or image — invoice, resume, contract — to extract structured data.
         </p>
         <Link
-          to="/extract"
+          to="/app/extract"
           className="mt-6 inline-block rounded-lg bg-brand-600 px-6 py-3 text-sm font-medium text-white hover:bg-brand-700"
         >
           Extract document
@@ -63,13 +63,13 @@ export default function Dashboard() {
         </div>
         <div className="flex gap-2">
           <Link
-            to="/cashflow"
+            to="/app/cashflow"
             className="rounded-lg border border-slate-700 px-4 py-2 text-sm text-slate-300 hover:bg-slate-800"
           >
             Cash flow
           </Link>
           <Link
-            to="/extract"
+            to="/app/extract"
             className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700"
           >
             + Extract
@@ -103,7 +103,7 @@ export default function Dashboard() {
       <div className="rounded-xl border border-slate-800 bg-slate-900 p-6">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-semibold">Recent extractions</h2>
-          <Link to="/history" className="text-sm text-brand-400 hover:text-brand-300">
+          <Link to="/app/history" className="text-sm text-brand-400 hover:text-brand-300">
             View all →
           </Link>
         </div>
@@ -119,7 +119,7 @@ export default function Dashboard() {
               </div>
               {run.status === "COMPLETED" ? (
                 <Link
-                  to={`/extractions/${run.run_id}`}
+                  to={`/app/extractions/${run.run_id}`}
                   className="text-sm text-brand-400 hover:text-brand-300"
                 >
                   View

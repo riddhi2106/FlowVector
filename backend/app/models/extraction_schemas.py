@@ -409,6 +409,7 @@ class CashFlowAnalysisResponse(BaseModel):
     deduplication: dict[str, int] = Field(default_factory=dict)
     anomalies: list[dict[str, Any]]
     recurring_expenses: list[dict[str, Any]]
+    actions: list[dict[str, Any]] = Field(default_factory=list)
     documents_processed: int
     events_collected: int
     by_document_type: dict[str, int] = Field(default_factory=dict)
@@ -422,6 +423,7 @@ class DocumentUploadResponse(BaseModel):
     mime_type: str
     page_count: int | None
     message: str
+    status: ExtractionRunStatus = ExtractionRunStatus.CREATED
 
 
 class ExtractionRunResponse(BaseModel):

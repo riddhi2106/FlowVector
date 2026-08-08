@@ -1,8 +1,9 @@
 from uuid import UUID
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 
+from app.core.auth import get_tenant_id
 from app.models.extraction_schemas import (
     CashFlowAnalysisResponse,
     DocumentType,
@@ -24,11 +25,12 @@ from app.services.extraction_export import export_as_csv, export_as_json
 from app.services.extraction_pipeline import (
     clear_project_history,
     delete_run,
+    enqueue_document_upload,
     get_dashboard_summary,
     get_run_detail,
     list_run_history,
+    process_extraction_job,
     run_extraction_pipeline,
-    upload_document,
 )
 from app.services.project_service import create_user_project, list_user_projects
 from app.services.plaid_cash_flow_service import (
@@ -73,6 +75,7 @@ async def create_project(body: ProjectCreate) -> ProjectSummary:
 
 @router.post("/documents/upload", response_model=DocumentUploadResponse)
 async def upload_document_endpoint(
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     project_id: str = Form(...),
     document_type: str | None = Form(default=None),
@@ -98,7 +101,7 @@ async def upload_document_endpoint(
         raise HTTPException(status_code=400, detail="flow_direction must be payable or receivable")
 
     try:
-        return await upload_document(
+        result = await enqueue_document_upload(
             file,
             _parse_project_id(project_id),
             hint,
@@ -106,6 +109,16 @@ async def upload_document_endpoint(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if result.extraction_run_id:
+        background_tasks.add_task(
+            process_extraction_job,
+            result.extraction_run_id,
+            get_tenant_id(),
+            hint,
+            flow_direction,
+        )
+    return result
 
 
 @router.post("/extractions/run", response_model=ExtractionRunResponse)

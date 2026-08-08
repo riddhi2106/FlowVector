@@ -140,8 +140,8 @@ async def generate_text(prompt: str, *, max_output_tokens: int = 512) -> str | N
 
 async def generate_json(prompt: str) -> dict[str, Any] | None:
     provider = active_llm_provider()
-    # Bank statements need more tokens; invoices/receipts need less.
-    max_tokens = 4096 if len(prompt) > 6000 else 2048
+    # Keep outputs small — structured extraction does not need long completions.
+    max_tokens = 2048 if len(prompt) > 5000 else 1024
 
     if provider == "google":
         raw = await _google_generate(

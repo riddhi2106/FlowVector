@@ -8,6 +8,7 @@ from uuid import UUID
 
 from app.core.auth import get_tenant_id
 from app.engines.analysis import run_deterministic_analysis
+from app.engines.action_playbook import generate_cash_actions
 from app.engines.prediction_engine import run_prediction_analysis
 from app.models.extraction_schemas import CashFlowAnalysisResponse, CashFlowEvent, ExtractionRunStatus
 from app.services.llm_service import generate_text
@@ -260,6 +261,19 @@ async def run_cash_flow_analysis(project_id: UUID) -> CashFlowAnalysisResponse:
         currency=currency,
     )
 
+    dedup_dict = dedup_summary.as_dict()
+    actions = generate_cash_actions(
+        metrics=metrics,
+        data_quality=data_quality,
+        monthly_forecast=monthly_forecast,
+        recurring=recurring,
+        anomalies=anomalies,
+        outflows=outflows,
+        inflows=inflows,
+        deduplication=dedup_dict,
+        currency=currency,
+    )
+
     response = CashFlowAnalysisResponse(
         project_id=project_id,
         currency=currency,
@@ -270,9 +284,10 @@ async def run_cash_flow_analysis(project_id: UUID) -> CashFlowAnalysisResponse:
         monthly_forecast=monthly_forecast,
         data_quality=data_quality,
         insights=insights,
-        deduplication=dedup_summary.as_dict(),
+        deduplication=dedup_dict,
         anomalies=anomalies,
         recurring_expenses=recurring,
+        actions=actions,
         documents_processed=docs_processed,
         events_collected=len(analysis_events),
         by_document_type=dict(by_type),

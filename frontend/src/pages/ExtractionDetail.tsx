@@ -91,7 +91,7 @@ export default function ExtractionDetail() {
     <div className="space-y-8">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <Link to="/history" className="text-sm text-brand-400 hover:text-brand-300">
+          <Link to="/app/history" className="text-sm text-brand-400 hover:text-brand-300">
             ← History
           </Link>
           <h1 className="mt-2 text-2xl font-bold tracking-tight">{data.filename ?? "Document"}</h1>
